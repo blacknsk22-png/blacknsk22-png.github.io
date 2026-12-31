@@ -1,0 +1,470 @@
+import {
+  LANGUAGE_LABELS,
+  SPEEDS_BY_LANGUAGE,
+  SUBJECT_OPTIONS,
+  formatSubjectLabel,
+  escapeHtml,
+  apiJson,
+  formatInr,
+  buildOfficialReceiptHtml,
+  downloadOfficialReceiptHtml
+} from './common.js?v=13';
+
+let currentStep = 1;
+const maxSteps = 4;
+let selectedInstituteId = 'SAMARTH';
+let currentStudent = null;
+
+const studentLoginView = document.getElementById('studentLoginView');
+const practiceSetupView = document.getElementById('practiceSetupView');
+const instituteGrid = document.getElementById('instituteGrid');
+const studentLoginError = document.getElementById('studentLoginError');
+
+const stepper = document.getElementById('stepper');
+const progressBar = document.getElementById('progressBar');
+const prevBtn = document.getElementById('prevBtn');
+const nextBtn = document.getElementById('nextBtn');
+const speedSelect = document.getElementById('speedSelect');
+const timedSelect = document.getElementById('timedSelect');
+const passageSelect = document.getElementById('passageSelect');
+
+function getAllowedSubjects() {
+  if (currentStudent && Array.isArray(currentStudent.subjects) && currentStudent.subjects.length > 0) {
+    return currentStudent.subjects;
+  }
+  return SUBJECT_OPTIONS.map((s) => s.code);
+}
+
+function getAllowedSpeedsForLanguage(lang) {
+  const allowed = getAllowedSubjects();
+  const baseSpeeds = SPEEDS_BY_LANGUAGE[lang] || [30, 40];
+  return baseSpeeds.filter((spd) => allowed.includes(`${lang}-${spd}`));
+}
+
+function renderInstitutes(institutes) {
+  if (!institutes.length) return;
+  if (!institutes.some((i) => i.id === selectedInstituteId)) {
+    selectedInstituteId = institutes[0].id;
+  }
+  instituteGrid.innerHTML = institutes
+    .map(
+      (inst) => `
+      <div class="institute-card ${inst.id === selectedInstituteId ? 'selected' : ''}" data-inst="${escapeHtml(inst.id)}">
+        <img class="institute-avatar" src="${escapeHtml(inst.photoData)}" alt="${escapeHtml(inst.name)}" />
+        <div>
+          <div style="font-weight:700;font-size:14px;color:#1e293b;">${escapeHtml(inst.name)}</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:2px;">${escapeHtml(inst.address)}</div>
+        </div>
+      </div>
+    `
+    )
+    .join('');
+}
+
+instituteGrid.addEventListener('click', (e) => {
+  const card = e.target.closest('.institute-card');
+  if (!card) return;
+  selectedInstituteId = card.dataset.inst;
+  instituteGrid.querySelectorAll('.institute-card').forEach((c) => {
+    c.classList.toggle('selected', c.dataset.inst === selectedInstituteId);
+  });
+});
+
+function formatClockHms(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+let dailyHeartbeatTimer = null;
+let dailyClockTimer = null;
+let dailyRemainingLocal = null;
+
+function stopDailyTimers() {
+  if (dailyHeartbeatTimer) clearInterval(dailyHeartbeatTimer);
+  if (dailyClockTimer) clearInterval(dailyClockTimer);
+  dailyHeartbeatTimer = null;
+  dailyClockTimer = null;
+}
+
+function updateDailyBadgeText() {
+  const el = document.getElementById('dailyQuotaBadge');
+  if (!el || !currentStudent) return;
+  const mins = Number(currentStudent.dailyAccessMinutes) || 0;
+  if (mins <= 0) {
+    el.textContent = 'Online Time: Full Day';
+    el.className = 'badge badge-pass';
+    return;
+  }
+  const hLabel = mins === 90 ? '1.5 Hr' : `${mins / 60} Hr`;
+  el.textContent = `Today: ${formatClockHms(dailyRemainingLocal ?? 0)} / ${hLabel}`;
+  el.className = (dailyRemainingLocal ?? 0) <= 300 ? 'badge badge-fail' : 'badge badge-pass';
+}
+
+function startStudentDailyMonitor(student) {
+  stopDailyTimers();
+  const mins = Number(student.dailyAccessMinutes) || 0;
+  if (mins <= 0) return;
+  dailyRemainingLocal = Number(student.remainingSeconds ?? mins * 60);
+  updateDailyBadgeText();
+
+  let lastTick = Date.now();
+  dailyClockTimer = setInterval(() => {
+    const now = Date.now();
+    const diffSec = Math.max(0, Math.floor((now - lastTick) / 1000));
+    lastTick = now;
+    if (document.visibilityState === 'visible' && dailyRemainingLocal > 0) {
+      dailyRemainingLocal = Math.max(0, dailyRemainingLocal - diffSec);
+      updateDailyBadgeText();
+    }
+  }, 1000);
+
+  let lastPingAt = Date.now();
+  dailyHeartbeatTimer = setInterval(async () => {
+    if (document.visibilityState !== 'visible') {
+      lastPingAt = Date.now();
+      return;
+    }
+    const delta = Math.max(1, Math.min(45, Math.round((Date.now() - lastPingAt) / 1000)));
+    lastPingAt = Date.now();
+    try {
+      const res = await apiJson('/api/student/ping', {
+        method: 'POST',
+        body: JSON.stringify({ deltaSeconds: delta })
+      });
+      if (res.access && res.access.remainingSeconds !== null) {
+        dailyRemainingLocal = Number(res.access.remainingSeconds);
+        updateDailyBadgeText();
+      }
+    } catch (err) {
+      stopDailyTimers();
+      showLoginUI();
+      studentLoginError.textContent = err.message || 'Aaj ka online practice time poora ho gaya hai.';
+      studentLoginError.style.display = 'block';
+    }
+  }, 30000);
+}
+
+function applyAssignedSubjectConstraints() {
+  const allowed = getAllowedSubjects();
+  const dailyBadge = '<span id="dailyQuotaBadge" class="badge badge-pass">Online Time: Full Day</span>';
+  document.getElementById('bannerSubjects').innerHTML =
+    dailyBadge +
+    allowed
+      .map((code) => `<span class="badge badge-info">${escapeHtml(formatSubjectLabel(code))}</span>`)
+      .join('');
+  updateDailyBadgeText();
+
+  let firstAvailableLang = null;
+  for (const lang of ['eng', 'mar', 'hin']) {
+    const speeds = getAllowedSpeedsForLanguage(lang);
+    const card = document.querySelector(`[data-lang-card="${lang}"]`);
+    const radio = card ? card.querySelector('input[name="language"]') : null;
+    if (!card || !radio) continue;
+
+    if (speeds.length > 0) {
+      card.style.display = 'flex';
+      radio.disabled = false;
+      if (!firstAvailableLang) firstAvailableLang = lang;
+      const hintEl = document.getElementById(
+        lang === 'eng' ? 'langHintEng' : lang === 'mar' ? 'langHintMar' : 'langHintHin'
+      );
+      if (hintEl) {
+        hintEl.textContent = speeds.map((s) => `${s}`).join(' / ') + ' WPM';
+      }
+    } else {
+      card.style.display = 'none';
+      radio.disabled = true;
+      radio.checked = false;
+      card.classList.remove('selected');
+    }
+  }
+
+  const currentChecked = document.querySelector('input[name="language"]:checked');
+  const targetLang =
+    currentChecked && !currentChecked.disabled ? currentChecked.value : firstAvailableLang || 'eng';
+  const targetRadio = document.querySelector(`input[name="language"][value="${targetLang}"]`);
+  if (targetRadio) {
+    targetRadio.checked = true;
+    document.querySelectorAll('.radio-card').forEach((c) => c.classList.remove('selected'));
+    targetRadio.closest('.radio-card').classList.add('selected');
+  }
+}
+
+function renderStudentExtras(student) {
+  const stuPhotoEl = document.getElementById('bannerStuPhoto');
+  if (stuPhotoEl) {
+    if (student.photoData) {
+      stuPhotoEl.src = student.photoData;
+      stuPhotoEl.style.display = 'block';
+    } else {
+      stuPhotoEl.style.display = 'none';
+      stuPhotoEl.removeAttribute('src');
+    }
+  }
+
+  const noticesBox = document.getElementById('studentNoticesBox');
+  const notices = Array.isArray(student.notifications) ? student.notifications : [];
+  if (noticesBox) {
+    if (notices.length > 0) {
+      noticesBox.innerHTML = notices
+        .map(
+          (n) => `
+          <div class="notice-card">
+            <div class="notice-card-title">
+              <span>📢 ${escapeHtml(n.title)}</span>
+              <span class="badge badge-info">${n.instituteId === 'ALL' ? 'All Institutes' : escapeHtml(n.instituteId)} Notice</span>
+            </div>
+            <div class="notice-card-body">${escapeHtml(n.message)}</div>
+          </div>
+        `
+        )
+        .join('');
+      noticesBox.style.display = 'flex';
+    } else {
+      noticesBox.innerHTML = '';
+      noticesBox.style.display = 'none';
+    }
+  }
+
+  const pendingCard = document.getElementById('studentFeePendingCard');
+  const paidCard = document.getElementById('studentFeePaidCard');
+  const fees = student.fees || {};
+  if (pendingCard && paidCard) {
+    if ((Number(fees.totalFees) || 0) > 0 && (Number(fees.remainingFees) || 0) > 0) {
+      document.getElementById('studentFeePendingText').textContent =
+        `Aapki ${formatInr(fees.remainingFees)} fees remaining hai. Kripya samay par fees jama karein.`;
+      document.getElementById('studentFeePendingSub').textContent =
+        `Total Fees: ${formatInr(fees.totalFees)} • Paid: ${formatInr(fees.paidFees)} (${fees.installmentCount || 0}/${fees.maxInstallments || 5} Installments)`;
+      document.getElementById('studentFeePendingBadge').textContent = `Remaining: ${formatInr(fees.remainingFees)}`;
+      pendingCard.style.display = 'flex';
+      paidCard.style.display = 'none';
+    } else if (fees.feeStatus === 'PAID') {
+      document.getElementById('studentFeePaidText').textContent =
+        `${student.instituteName} Receipt No: ${fees.receiptNumber || '-'} • Total Paid: ${formatInr(fees.paidFees)}`;
+      pendingCard.style.display = 'none';
+      paidCard.style.display = 'flex';
+    } else {
+      pendingCard.style.display = 'none';
+      paidCard.style.display = 'none';
+    }
+  }
+}
+
+function showAuthenticatedUI(student) {
+  currentStudent = student;
+  studentLoginView.style.display = 'none';
+  practiceSetupView.style.display = 'block';
+
+  document.getElementById('bannerStudentName').textContent = `${student.fullName} (${student.studentId})`;
+  document.getElementById('bannerInstituteInfo').textContent = `${student.instituteName} — ${student.instituteAddress}`;
+  document.getElementById('bannerInstPhoto').src = student.institutePhoto || '';
+
+  const hdrPhoto = document.getElementById('headerInstPhoto');
+  if (student.institutePhoto) {
+    hdrPhoto.src = student.institutePhoto;
+    hdrPhoto.style.display = 'block';
+  }
+  document.getElementById('headerTitle').textContent = student.instituteName;
+  document.getElementById('headerSubtitle').textContent = `${student.instituteAddress} • GCC-TBC Typing Practice`;
+
+  renderStudentExtras(student);
+  applyAssignedSubjectConstraints();
+  startStudentDailyMonitor(student);
+  populateSpeeds();
+  setStep(1);
+  apiJson('/api/stats')
+    .then((stats) => {
+      document.getElementById('statsText').innerHTML =
+        `Active Passages: <strong>${stats.passagesCount}</strong> &nbsp;|&nbsp; Tests Completed: <strong>${stats.attemptsCount}</strong>`;
+    })
+    .catch(() => {
+      document.getElementById('statsText').textContent = 'Ready for practice';
+    });
+}
+
+function showLoginUI() {
+  stopDailyTimers();
+  currentStudent = null;
+  studentLoginView.style.display = 'block';
+  practiceSetupView.style.display = 'none';
+  document.getElementById('headerInstPhoto').style.display = 'none';
+  document.getElementById('headerTitle').textContent = 'GCC-TBC → Typing Practice';
+  document.getElementById('headerSubtitle').textContent =
+    'Samarth Computer Typing Institute, Ashoknagar, Satpur, Nashik & Sumit Computer Typing Institute, Pawan Nagar, Nashik';
+}
+
+document.getElementById('studentLoginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  studentLoginError.style.display = 'none';
+  const btn = document.getElementById('studentLoginBtn');
+  btn.disabled = true;
+  btn.textContent = 'Signing In...';
+  try {
+    const res = await apiJson('/api/student/login', {
+      method: 'POST',
+      body: JSON.stringify({
+        instituteId: selectedInstituteId,
+        studentId: document.getElementById('loginStudentId').value.trim(),
+        password: document.getElementById('loginStudentPassword').value
+      })
+    });
+    showAuthenticatedUI(res.student);
+  } catch (err) {
+    studentLoginError.textContent = err.message;
+    studentLoginError.style.display = 'block';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Login & Start Practice';
+  }
+});
+
+document.getElementById('studentLogoutBtn').addEventListener('click', async () => {
+  await apiJson('/api/student/logout', { method: 'POST' });
+  showLoginUI();
+});
+
+const receiptModal = document.getElementById('receiptModal');
+document.getElementById('openMyReceiptBtn')?.addEventListener('click', () => {
+  if (!currentStudent) return;
+  document.getElementById('receiptModalBody').innerHTML = buildOfficialReceiptHtml(currentStudent, {
+    name: currentStudent.instituteName,
+    address: currentStudent.instituteAddress,
+    photoData: currentStudent.institutePhoto
+  });
+  receiptModal.classList.remove('hidden');
+});
+document.getElementById('closeReceiptModalBtn')?.addEventListener('click', () => {
+  receiptModal.classList.add('hidden');
+});
+document.getElementById('printReceiptBtn')?.addEventListener('click', () => {
+  window.print();
+});
+document.getElementById('downloadReceiptBtn')?.addEventListener('click', () => {
+  if (!currentStudent) return;
+  downloadOfficialReceiptHtml(currentStudent, {
+    name: currentStudent.instituteName,
+    address: currentStudent.instituteAddress,
+    photoData: currentStudent.institutePhoto
+  });
+});
+
+function selectedLanguage() {
+  const checked = document.querySelector('input[name="language"]:checked');
+  return checked ? checked.value : 'eng';
+}
+
+function populateSpeeds() {
+  const lang = selectedLanguage();
+  const prev = speedSelect.value;
+  const speeds = getAllowedSpeedsForLanguage(lang);
+  speedSelect.innerHTML = speeds.map((s) => `<option value="${s}">${s} WPM</option>`).join('');
+  if (speeds.map(String).includes(prev)) speedSelect.value = prev;
+}
+
+async function loadPassagesForSelection() {
+  const lang = selectedLanguage();
+  const speed = speedSelect.value || '30';
+  passageSelect.innerHTML = '<option value="">Random Passage</option>';
+  try {
+    const data = await apiJson(`/api/passages?language=${encodeURIComponent(lang)}&speed=${encodeURIComponent(speed)}`);
+    for (const p of data.passages || []) {
+      const opt = document.createElement('option');
+      opt.value = String(p.id);
+      opt.textContent = `${p.title} (${p.wordCount} words)`;
+      passageSelect.appendChild(opt);
+    }
+  } catch {
+    // fallback
+  }
+}
+
+function updateReview() {
+  const lang = selectedLanguage();
+  document.getElementById('reviewLang').textContent = LANGUAGE_LABELS[lang] || 'English';
+  document.getElementById('reviewSpeed').textContent = `${speedSelect.value} WPM`;
+  document.getElementById('reviewTimed').textContent =
+    timedSelect.value === 'yes' ? 'Yes (7 Minutes)' : 'No (Stopwatch)';
+}
+
+function setStep(n) {
+  currentStep = Math.max(1, Math.min(maxSteps, n));
+  document.querySelectorAll('.step-pane').forEach((pane) => {
+    pane.classList.toggle('active', Number(pane.dataset.step) === currentStep);
+  });
+  stepper.querySelectorAll('.step').forEach((step) => {
+    const s = Number(step.dataset.step);
+    step.classList.toggle('completed', s < currentStep);
+    step.classList.toggle('active', s === currentStep);
+  });
+
+  const pct = Math.round(((currentStep - 1) / (maxSteps - 1)) * 100);
+  progressBar.style.width = `${pct}%`;
+  prevBtn.style.visibility = currentStep > 1 ? 'visible' : 'hidden';
+  nextBtn.textContent = currentStep < maxSteps ? 'Next ›' : 'Start Practice ▶';
+
+  if (currentStep === 2) populateSpeeds();
+  if (currentStep === 4) {
+    updateReview();
+    loadPassagesForSelection();
+  }
+}
+
+function startPractice() {
+  const lang = selectedLanguage();
+  const speed = speedSelect.value || '30';
+  const timed = timedSelect.value || 'yes';
+  const passageId = passageSelect.value;
+  const params = new URLSearchParams();
+  if (passageId) params.set('passageId', passageId);
+  const qs = params.toString();
+  params.set("language", lang); params.set("timed", timed); params.set("speed", speed); window.location.href = `practice.html?${params.toString()}`;
+}
+
+document.querySelectorAll('.radio-card input[name="language"]').forEach((radio) => {
+  radio.addEventListener('change', () => {
+    document.querySelectorAll('.radio-card').forEach((c) => c.classList.remove('selected'));
+    radio.closest('.radio-card').classList.add('selected');
+    populateSpeeds();
+  });
+});
+
+stepper.addEventListener('click', (e) => {
+  const stepEl = e.target.closest('.step');
+  if (stepEl) setStep(Number(stepEl.dataset.step));
+});
+
+prevBtn.addEventListener('click', () => setStep(currentStep - 1));
+nextBtn.addEventListener('click', () => {
+  if (currentStep < maxSteps) setStep(currentStep + 1);
+  else startPractice();
+});
+
+async function init() {
+  try {
+    await apiJson('/api/portal-status');
+  } catch {
+    // ignore
+  }
+  try {
+    const instData = await apiJson('/api/institutes');
+    renderInstitutes(instData.institutes || []);
+  } catch {
+    // ignore
+  }
+
+  try {
+    const me = await apiJson('/api/student/me');
+    if (me.authenticated && me.student) {
+      showAuthenticatedUI(me.student);
+      return;
+    }
+  } catch {
+    // Not logged in
+  }
+  showLoginUI();
+}
+
+init();

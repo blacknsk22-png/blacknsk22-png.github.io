@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GCC-TBC Typing Practice — Developer by SURAJ PRAJAPATI</title>
+  <meta name="author" content="SURAJ PRAJAPATI" />
+  <meta name="description" content="Samarth &amp; Sumit Computer Typing Institutes — GCC-TBC Speed Typing Practice Portal. Developer by SURAJ PRAJAPATI." />
+  <link rel="stylesheet" href="css/style.css?v=15" />
+</head>
+<body>
+  <div class="page-wrap student-home-wrap">
+    <div class="card">
+      <div class="card-header">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <img id="headerInstPhoto" class="institute-avatar-sm" style="display:none;" alt="Institute" />
+          <div>
+            <h2 id="headerTitle">GCC-TBC → Typing Practice</h2>
+            <div class="subtitle" id="headerSubtitle">
+              Samarth Computer Typing Institute, Ashoknagar, Satpur, Nashik &amp; Sumit Computer Typing Institute, Pawan Nagar, Nashik
+            </div>
+          </div>
+        </div>
+        <div class="header-right">
+          <span class="dev-badge">Developer by SURAJ PRAJAPATI</span>
+          <a href="admin.html" class="btn btn-sm btn-white-outline">Admin Panel</a>
+        </div>
+      </div>
+
+      <div class="card-body">
+        <!-- Strict Student Login Gate -->
+        <section id="studentLoginView">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+            <div>
+              <h3 style="margin:0 0 4px;">Student Login</h3>
+              <p style="color:var(--muted);font-size:13px;margin:0;">
+                Apna Institute chunein aur apna Student ID &amp; Password enter karein. Bina ID/Password ke practice allowed nahi hai.
+              </p>
+            </div>
+          </div>
+
+          <div id="studentLoginError" class="alert alert-error" style="display:none;"></div>
+
+          <form id="studentLoginForm">
+            <div class="login-landscape-grid">
+              <div class="login-inst-col">
+                <div class="form-group" style="margin-bottom:0;">
+                  <label>Select Typing Institute</label>
+                  <div id="instituteGrid" class="institute-grid"></div>
+                </div>
+              </div>
+
+              <div class="login-creds-col">
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label for="loginStudentId">Student ID</label>
+                    <input id="loginStudentId" class="form-control" type="text" placeholder="e.g. SAMARTH101 or SUMIT101" required />
+                  </div>
+                  <div class="form-group">
+                    <label for="loginStudentPassword">Password</label>
+                    <input id="loginStudentPassword" class="form-control" type="password" placeholder="Enter your password" required />
+                  </div>
+                </div>
+
+                <button type="submit" id="studentLoginBtn" class="btn btn-primary" style="width:100%;">
+                  Login &amp; Start Practice
+                </button>
+
+                <div class="alert alert-info" style="margin-top:12px;margin-bottom:0;font-size:12.5px;">
+                  <strong>Demo IDs (Admin panel se badal/delete kar sakte hain):</strong><br />
+                  Samarth Institute: <code>SAMARTH101</code> / <code>123456</code> &nbsp;|&nbsp;
+                  Sumit Institute: <code>SUMIT101</code> / <code>123456</code>
+                </div>
+              </div>
+            </div>
+          </form>
+        </section>
+
+        <!-- Practice Stepper (Shown Only After Student Login) -->
+        <section id="practiceSetupView" style="display:none;">
+          <div class="student-dashboard-grid">
+            <aside class="student-sidebar">
+              <div class="student-banner">
+                <div class="student-banner-info">
+                  <div style="display:flex;align-items:center;gap:10px;width:100%;">
+                    <img id="bannerInstPhoto" class="institute-avatar" alt="Institute" />
+                    <img id="bannerStuPhoto" class="student-avatar" style="display:none;" alt="Student" />
+                    <div style="min-width:0;flex:1;">
+                      <div style="font-weight:700;font-size:15px;" id="bannerStudentName">—</div>
+                      <div style="font-size:12px;color:var(--muted);" id="bannerInstituteInfo">—</div>
+                    </div>
+                  </div>
+                  <div class="subject-badges-row" id="bannerSubjects"></div>
+                </div>
+                <button type="button" id="studentLogoutBtn" class="btn btn-sm btn-ghost student-logout-btn">Logout</button>
+              </div>
+
+              <div id="studentFeePendingCard" class="fee-alert-card fee-alert-pending" style="display:none;">
+                <div>
+                  <strong>⚠ Fees Pending Reminder:</strong>
+                  <span id="studentFeePendingText">Aapki remaining fees pending hai.</span>
+                  <div style="font-size:12px;margin-top:3px;" id="studentFeePendingSub"></div>
+                </div>
+                <span class="badge badge-fail" id="studentFeePendingBadge">Remaining: ₹0</span>
+              </div>
+
+              <div id="studentFeePaidCard" class="fee-alert-card fee-alert-paid" style="display:none;">
+                <div>
+                  <strong>✅ Fees Paid in Full!</strong>
+                  <span id="studentFeePaidText">Official Class Fees Receipt taiyar hai.</span>
+                </div>
+                <button type="button" id="openMyReceiptBtn" class="btn btn-sm btn-success">🧾 View / Download Fees Receipt</button>
+              </div>
+
+              <div id="studentNoticesBox" class="notice-board" style="display:none;"></div>
+            </aside>
+
+            <div class="student-setup-main">
+              <div class="stepper" id="stepper">
+                <div class="step active" data-step="1">
+                  <div class="bubble">1</div>
+                  <span class="label">Language</span>
+                </div>
+                <div class="step" data-step="2">
+                  <div class="bubble">2</div>
+                  <span class="label">Speed</span>
+                </div>
+                <div class="step" data-step="3">
+                  <div class="bubble">⏱</div>
+                  <span class="label">Time Race?</span>
+                </div>
+                <div class="step" data-step="4">
+                  <div class="bubble">➜</div>
+                  <span class="label">Ready</span>
+                </div>
+              </div>
+
+              <div class="progress-wrap">
+                <div class="progress-bar" id="progressBar"></div>
+              </div>
+
+              <form id="setupForm">
+            <!-- Step 1 -->
+            <div class="step-pane active" data-step="1">
+              <h4 class="pane-title">Choose your language</h4>
+              <p class="pane-desc">Pick the language you want to practice in.</p>
+              <div class="option-grid" id="languageOptionGrid">
+                <label class="radio-card selected" data-lang-card="eng">
+                  <input type="radio" name="language" value="eng" checked />
+                  <div>
+                    <strong>English</strong>
+                    <div style="font-size:12px;color:var(--muted)" id="langHintEng">30 / 40 / 50 / 60 WPM</div>
+                  </div>
+                </label>
+                <label class="radio-card" data-lang-card="mar">
+                  <input type="radio" name="language" value="mar" />
+                  <div>
+                    <strong>Marathi</strong>
+                    <div style="font-size:12px;color:var(--muted)" id="langHintMar">30 / 40 WPM (ISM)</div>
+                  </div>
+                </label>
+                <label class="radio-card" data-lang-card="hin">
+                  <input type="radio" name="language" value="hin" />
+                  <div>
+                    <strong>Hindi</strong>
+                    <div style="font-size:12px;color:var(--muted)" id="langHintHin">30 / 40 WPM</div>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <!-- Step 2 -->
+            <div class="step-pane" data-step="2">
+              <h4 class="pane-title">Select target speed</h4>
+              <p class="pane-desc">Choose your GCC-TBC examination speed category.</p>
+              <div class="form-group">
+                <select id="speedSelect" class="form-control"></select>
+              </div>
+            </div>
+
+            <!-- Step 3 -->
+            <div class="step-pane" data-step="3">
+              <h4 class="pane-title" id="step3Title">Practice with time limit of 7 minutes?</h4>
+              <p class="pane-desc" id="step3Desc">Yes starts your assigned exam countdown; No runs an open stopwatch.</p>
+              <div class="form-group">
+                <select id="timedSelect" class="form-control">
+                  <option value="yes" id="timedYesOption">Yes (7 Minutes Timed Exam)</option>
+                  <option value="no">No (Stopwatch Practice)</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Step 4 -->
+            <div class="step-pane" data-step="4">
+              <h4 class="pane-title">Ready to start?</h4>
+              <p class="pane-desc">Review your choices, pick a passage (or Random), and begin practice.</p>
+
+              <ul class="review-list">
+                <li><strong>Language</strong><span id="reviewLang">English</span></li>
+                <li><strong>Speed</strong><span id="reviewSpeed">30 WPM</span></li>
+                <li><strong>Timed</strong><span id="reviewTimed">Yes</span></li>
+              </ul>
+
+              <div class="form-group">
+                <label for="passageSelect">Passage</label>
+                <select id="passageSelect" class="form-control">
+                  <option value="">Random Passage</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="controls">
+              <button type="button" class="btn btn-ghost" id="prevBtn" style="visibility:hidden">‹ Back</button>
+              <button type="button" class="btn btn-primary" id="nextBtn">Next ›</button>
+            </div>
+          </form>
+
+              <div class="stats-strip" style="margin-top:20px;padding-top:14px;border-top:1px solid var(--border);">
+                <span id="statsText">Loading passages...</span>
+                <span>Developer by <strong>SURAJ PRAJAPATI</strong></span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <footer class="site-footer">
+    <span><strong>Samarth Computer Typing Institute (Ashoknagar, Satpur, Nashik)</strong> &amp; <strong>Sumit Computer Typing Institute (Pawan Nagar, Nashik)</strong></span>
+    <span>Developer by <strong>SURAJ PRAJAPATI</strong></span>
+  </footer>
+
+  <div id="receiptModal" class="modal-backdrop hidden">
+    <div class="modal-box" style="max-width:760px;max-height:90vh;overflow-y:auto;">
+      <div class="no-print" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+        <h3 style="margin:0;">Official Class Fees Receipt</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" id="printReceiptBtn" class="btn btn-sm btn-primary">🖨 Print / Save PDF</button>
+          <button type="button" id="downloadReceiptBtn" class="btn btn-sm btn-success">⬇ Download Receipt</button>
+          <button type="button" id="closeReceiptModalBtn" class="btn btn-sm btn-ghost">✕ Close</button>
+        </div>
+      </div>
+      <div id="receiptModalBody"></div>
+    </div>
+  </div>
+
+  <script type="module" src="js/home.js?v=13"></script>
+</body>
+</html>

@@ -1,0 +1,1512 @@
+import {
+  LANGUAGE_LABELS,
+  SUBJECT_OPTIONS,
+  formatSubjectLabel,
+  escapeHtml,
+  apiJson,
+  formatInr,
+  compressImageToDataUrl,
+  buildOfficialReceiptHtml,
+  downloadOfficialReceiptHtml
+} from './common.js?v=15';
+import {
+  parseExcelBufferToRows,
+  mapExcelRowsToStudents,
+  buildSampleXlsxUint8Array,
+  buildSampleCsvText
+} from './excel.js?v=15';
+
+const loginView = document.getElementById('loginView');
+const dashboardView = document.getElementById('dashboardView');
+const logoutBtn = document.getElementById('logoutBtn');
+const loginError = document.getElementById('loginError');
+const loginSuccess = document.getElementById('loginSuccess');
+const adminAlert = document.getElementById('adminAlert');
+
+let cachedPassages = [];
+let cachedStudents = [];
+let cachedInstitutes = [];
+let cachedNotifications = [];
+let currentStudentPhotoData = '';
+let activeInstallmentStudentId = null;
+let activeReceiptStudent = null;
+let portalOnlineState = true;
+let portalCountdownTimer = null;
+
+function showAlert(msg, type = 'success') {
+  adminAlert.textContent = msg;
+  adminAlert.className = `alert alert-${type}`;
+  adminAlert.style.display = 'block';
+  setTimeout(() => {
+    adminAlert.style.display = 'none';
+  }, 5000);
+}
+
+function switchTab(tabId) {
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === tabId);
+  });
+  document.querySelectorAll('.tab-pane').forEach((pane) => {
+    pane.style.display = pane.id === tabId ? 'block' : 'none';
+  });
+  if (tabId === 'resultsTab') loadResults();
+  if (tabId === 'institutesTab') loadInstitutes();
+  if (tabId === 'feesTab') renderFeesReport();
+  if (tabId === 'noticesTab') loadNotifications();
+}
+
+document.querySelectorAll('.tab-btn').forEach((btn) => {
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+});
+
+document.getElementById('openExcelBulkTabBtn')?.addEventListener('click', () => {
+  switchTab('excelStudentsTab');
+});
+
+// --- Portal ON/OFF & Auto-Timer ---
+function formatPortalCountdown(totalSec) {
+  const s = Math.max(0, Math.floor(totalSec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+}
+
+function durationLabel(mins) {
+  const n = Number(mins) || 0;
+  if (n <= 0) return 'Always ON (Unlimited)';
+  if (n === 60) return '1 Hour';
+  if (n === 90) return '1 Hr 30 Min';
+  if (n === 1440) return 'Full Day (24 Hours)';
+  if (n % 60 === 0) return `${n / 60} Hours`;
+  return `${n} Minutes`;
+}
+
+async function loadPortalStatus() {
+  if (portalCountdownTimer) {
+    clearInterval(portalCountdownTimer);
+    portalCountdownTimer = null;
+  }
+  try {
+    const status = await apiJson('/api/portal-status');
+    portalOnlineState = Boolean(status.online);
+    const badge = document.getElementById('portalStatusBadge');
+    const btn = document.getElementById('togglePortalBtn');
+    const applyBtn = document.getElementById('applyPortalTimerBtn');
+    const durSelect = document.getElementById('portalDuration');
+    const timerHint = document.getElementById('portalTimerHint');
+    const msgInput = document.getElementById('portalOfflineMsg');
+
+    if (status.message && !msgInput.value) msgInput.value = status.message;
+    if (status.durationMinutes !== undefined) {
+      const valStr = String(Number(status.durationMinutes) || 0);
+      if (Array.from(durSelect.options).some((o) => o.value === valStr)) {
+        durSelect.value = valStr;
+      }
+    }
+
+    if (portalOnlineState) {
+      badge.className = 'badge badge-pass';
+      btn.textContent = 'Turn Portal OFF (Band)';
+      btn.className = 'btn btn-sm btn-danger';
+      applyBtn.style.display = 'inline-flex';
+
+      const untilMs = status.onlineUntil ? Date.parse(status.onlineUntil) : NaN;
+      if (status.onlineUntil && Number.isFinite(untilMs)) {
+        const updateClock = () => {
+          const remSec = Math.max(0, Math.ceil((untilMs - Date.now()) / 1000));
+          if (remSec <= 0) {
+            loadPortalStatus();
+            return;
+          }
+          badge.textContent = `ONLINE • ${formatPortalCountdown(remSec)}`;
+          timerHint.textContent = `Portal ${durationLabel(status.durationMinutes)} ke liye ON hai (Auto-OFF at ${new Date(untilMs).toLocaleTimeString()}).`;
+        };
+        updateClock();
+        portalCountdownTimer = setInterval(updateClock, 1000);
+      } else {
+        badge.textContent = 'ONLINE (ALWAYS ON)';
+        timerHint.textContent = 'Portal Always ON hai (Manual OFF ya time limit yahan se set karein).';
+      }
+    } else {
+      badge.textContent = 'BAND (OFFLINE)';
+      badge.className = 'badge badge-fail';
+      btn.textContent = 'Turn Portal ON (Online)';
+      btn.className = 'btn btn-sm btn-success';
+      applyBtn.style.display = 'none';
+      timerHint.textContent = 'Portal abhi BAND hai. Upar time chunein (1 Hr, 1:30 Hr, 2 Hr, 3 Hr, Full Day) aur "Turn Portal ON" dabayein.';
+    }
+  } catch {
+    // ignore
+  }
+}
+
+async function savePortalSetting(online) {
+  const durationMinutes = Number(document.getElementById('portalDuration').value || 0);
+  const message = document.getElementById('portalOfflineMsg').value.trim();
+  const res = await apiJson('/api/admin/portal-status', {
+    method: 'POST',
+    body: JSON.stringify({ online, durationMinutes, message })
+  });
+  await Promise.all([loadPortalStatus(), loadCloudStatus()]);
+  const note = res.cloudPublished ? ' (Online Synced!)' : '';
+  if (online) {
+    showAlert(`Student Portal ab ${durationLabel(durationMinutes)} ke liye ONLINE hai!${note}`);
+  } else {
+    showAlert(`Student Portal ab BAND (Offline) kar diya gaya hai.${note}`);
+  }
+}
+
+document.getElementById('togglePortalBtn').addEventListener('click', async () => {
+  try {
+    await savePortalSetting(!portalOnlineState);
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+});
+
+document.getElementById('applyPortalTimerBtn').addEventListener('click', async () => {
+  try {
+    await savePortalSetting(true);
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+});
+
+// --- Cloud Sync Status & Publish ---
+async function loadCloudStatus() {
+  try {
+    const st = await apiJson('/api/admin/cloud-status');
+    const badge = document.getElementById('cloudStatusBadge');
+    const hint = document.getElementById('cloudStatusHint');
+    const topBtn = document.getElementById('publishOnlineBtn');
+    const syncPanel = document.getElementById('cloudTokenFormWrap');
+    const syncDesc = document.getElementById('cloudSyncDesc');
+    const lastSync = document.getElementById('cloudLastSyncText');
+
+    if (st.mode === 'server') {
+      badge.textContent = 'LIVE SERVER DB';
+      badge.className = 'badge badge-pass';
+      hint.textContent = ' | Server database connected: sab changes automatically sabhi online students ko dikhenge.';
+      topBtn.style.display = 'none';
+      syncPanel.style.display = 'none';
+      syncDesc.textContent =
+        st.message || 'Live Node.js server database connected hai — sabhi passages aur students automatically online save hote hain.';
+      return;
+    }
+
+    syncPanel.style.display = 'block';
+    document.getElementById('ghPrimaryRepo').value = st.primaryRepo || 'blacknsk22-png/blacknsk22-png.github.io';
+    document.getElementById('ghPrimaryBranch').value = st.primaryBranch || 'main';
+    document.getElementById('ghMirrorRepo').value = st.mirrorRepo || 'blacknsk22-png/gcc-tbc-typing-app';
+    document.getElementById('ghMirrorBranch').value = st.mirrorBranch || 'gh-pages';
+    document.getElementById('ghAutoPublish').checked = Boolean(st.autoPublish);
+    if (st.hasToken) {
+      document.getElementById('ghTokenInput').placeholder = `Saved Token (${st.tokenPreview || '****'}) — leave blank to keep`;
+    }
+    if (lastSync) {
+      lastSync.textContent = st.lastPublishedAt
+        ? `Last published: ${new Date(st.lastPublishedAt).toLocaleString()}`
+        : 'Not published from this browser yet';
+    }
+
+    if (!st.configured) {
+      badge.textContent = 'SYNC SETUP NEEDED';
+      badge.className = 'badge badge-fail';
+      hint.textContent =
+        ' | Sabhi online students ko naye passages dikhane ke liye "Backup, Restore & Cloud" tab mein 1-time GitHub Token save karein.';
+      topBtn.style.display = 'none';
+    } else if (st.dirty) {
+      badge.textContent = 'UNPUBLISHED CHANGES';
+      badge.className = 'badge badge-fail';
+      hint.textContent = ' | Naye changes online bhejne ke liye "Publish Online" dabayein.';
+      topBtn.style.display = 'inline-flex';
+    } else {
+      badge.textContent = 'CLOUD SYNCED';
+      badge.className = 'badge badge-pass';
+      hint.textContent = ' | GitHub Cloud Sync connected hai.';
+      topBtn.style.display = 'inline-flex';
+    }
+  } catch {
+    // ignore
+  }
+}
+
+async function publishAllOnline() {
+  const btns = [document.getElementById('publishOnlineBtn'), document.getElementById('publishOnlineNowBtn')].filter(Boolean);
+  btns.forEach((b) => {
+    b.disabled = true;
+  });
+  try {
+    const res = await apiJson('/api/admin/cloud-publish', { method: 'POST', body: '{}' });
+    await loadCloudStatus();
+    showAlert(res.message || 'Online publish ho gaya! ~30 seconds mein sabhi students ko naye passages dikhne lagenge.');
+  } catch (err) {
+    showAlert(err.message, 'error');
+  } finally {
+    btns.forEach((b) => {
+      b.disabled = false;
+    });
+  }
+}
+
+document.getElementById('publishOnlineBtn').addEventListener('click', publishAllOnline);
+document.getElementById('publishOnlineNowBtn').addEventListener('click', publishAllOnline);
+
+document.getElementById('saveCloudCfgBtn').addEventListener('click', async () => {
+  try {
+    const res = await apiJson('/api/admin/cloud-config', {
+      method: 'POST',
+      body: JSON.stringify({
+        token: document.getElementById('ghTokenInput').value.trim(),
+        primaryRepo: document.getElementById('ghPrimaryRepo').value.trim(),
+        primaryBranch: document.getElementById('ghPrimaryBranch').value.trim(),
+        mirrorRepo: document.getElementById('ghMirrorRepo').value.trim(),
+        mirrorBranch: document.getElementById('ghMirrorBranch').value.trim(),
+        autoPublish: document.getElementById('ghAutoPublish').checked
+      })
+    });
+    document.getElementById('ghTokenInput').value = '';
+    await loadCloudStatus();
+    showAlert(res.message || 'GitHub Cloud Sync saved & verified!');
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+});
+
+// --- Auth & Forgot Password ---
+async function checkAuth() {
+  try {
+    const me = await apiJson('/api/admin/me');
+    loginView.style.display = 'none';
+    dashboardView.style.display = 'block';
+    logoutBtn.style.display = 'inline-flex';
+    document.getElementById('currentAdminUserLabel').textContent = me.username || 'admin';
+    await Promise.all([loadPortalStatus(), loadCloudStatus(), loadInstitutes(), loadStudents(), loadPassages(), loadNotifications()]);
+  } catch {
+    loginView.style.display = 'block';
+    dashboardView.style.display = 'none';
+    logoutBtn.style.display = 'none';
+  }
+}
+
+document.getElementById('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  loginError.style.display = 'none';
+  loginSuccess.style.display = 'none';
+  try {
+    await apiJson('/api/admin/login', {
+      method: 'POST',
+      body: JSON.stringify({
+        username: document.getElementById('loginUsername').value.trim(),
+        password: document.getElementById('loginPassword').value
+      })
+    });
+    await checkAuth();
+  } catch (err) {
+    loginError.textContent = err.message;
+    loginError.style.display = 'block';
+  }
+});
+
+logoutBtn.addEventListener('click', async () => {
+  await apiJson('/api/admin/logout', { method: 'POST' });
+  await checkAuth();
+});
+
+// --- Students CRUD ---
+function renderSubjectCheckboxes(selected = []) {
+  const grid = document.getElementById('stuSubjectsGrid');
+  if (!grid) return;
+  const set = new Set(selected);
+  grid.innerHTML = SUBJECT_OPTIONS.map(
+    (s) => `
+      <label class="subject-chip">
+        <input type="checkbox" name="stuSubject" value="${escapeHtml(s.code)}" ${set.has(s.code) ? 'checked' : ''} />
+        <span>${escapeHtml(s.label)}</span>
+      </label>
+    `
+  ).join('');
+}
+
+function getCheckedSubjects() {
+  return Array.from(document.querySelectorAll('input[name="stuSubject"]:checked')).map((el) => el.value);
+}
+
+renderSubjectCheckboxes(['eng-30']);
+
+document.getElementById('selectAllSubjectsBtn').addEventListener('click', () => {
+  document.querySelectorAll('input[name="stuSubject"]').forEach((el) => {
+    el.checked = true;
+  });
+});
+
+document.getElementById('clearSubjectsBtn').addEventListener('click', () => {
+  document.querySelectorAll('input[name="stuSubject"]').forEach((el) => {
+    el.checked = false;
+  });
+});
+
+function formatDailyLimitCell(s) {
+  const mins = Number(s.dailyAccessMinutes) || 0;
+  if (mins <= 0) return '<span class="badge badge-pass">Full Day</span>';
+  const label = mins === 60 ? '1 Hr' : mins === 90 ? '1.5 Hr' : `${mins / 60} Hr`;
+  const rem = Number(s.remainingSeconds ?? 0);
+  if (rem <= 0) {
+    return `<div><span class="badge badge-fail">${label} / Day</span><div style="font-size:11px;color:#b42318;margin-top:3px;">Today Full</div></div>`;
+  }
+  return `<div><span class="badge badge-info">${label} / Day</span><div style="font-size:11px;color:var(--muted);margin-top:3px;">${formatPortalCountdown(rem)} left</div></div>`;
+}
+
+function formatStudentFeeCell(s) {
+  const f = s.fees || {};
+  const total = Number(f.totalFees) || 0;
+  if (total <= 0) return '<span style="font-size:12px;color:var(--muted);">Not Set</span>';
+  if (f.feeStatus === 'PAID') {
+    return `<div><span class="badge badge-pass">PAID ${formatInr(f.paidFees)}</span><div style="font-size:11px;color:#15803d;margin-top:3px;">Receipt: <strong>${escapeHtml(f.receiptNumber || '-')}</strong></div></div>`;
+  }
+  return `<div><span class="badge badge-fail">Due ${formatInr(f.remainingFees)}</span><div style="font-size:11px;color:var(--muted);margin-top:3px;">Paid ${formatInr(f.paidFees)} / ${formatInr(total)} (${f.installmentCount || 0}/5)</div></div>`;
+}
+
+async function loadStudents() {
+  const q = document.getElementById('filterStuQuery').value.trim();
+  const instituteId = document.getElementById('filterStuInst').value;
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  if (instituteId) params.set('instituteId', instituteId);
+
+  const data = await apiJson(`/api/admin/students?${params.toString()}`);
+  cachedStudents = data.students || [];
+  document.getElementById('studentCountBadge').textContent = String(cachedStudents.length);
+  renderFeesReport();
+
+  const tbody = document.getElementById('studentsTableBody');
+  if (cachedStudents.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--muted);">No students found.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = cachedStudents
+    .map(
+      (s) => `
+      <tr>
+        <td><strong>${escapeHtml(s.studentId)}</strong></td>
+        <td>
+          <div style="display:flex;align-items:center;gap:8px;">
+            ${s.photoData ? `<img class="student-thumb" src="${escapeHtml(s.photoData)}" alt="" />` : ''}
+            <span>${escapeHtml(s.fullName)}</span>
+          </div>
+        </td>
+        <td><span class="badge badge-info">${escapeHtml(s.instituteId)}</span></td>
+        <td>
+          <div class="subject-badges-row" style="margin-top:0;">
+            ${(s.subjects || [])
+              .map((code) => `<span class="badge badge-info" style="font-size:11px;">${escapeHtml(formatSubjectLabel(code))}</span>`)
+              .join('')}
+          </div>
+        </td>
+        <td>${formatDailyLimitCell(s)}</td>
+        <td>${formatStudentFeeCell(s)}</td>
+        <td>
+          <span class="badge ${s.isActive ? 'badge-pass' : 'badge-fail'}">
+            ${s.isActive ? 'Active' : 'Blocked'}
+          </span>
+        </td>
+        <td style="white-space:nowrap;">
+          <button type="button" class="btn btn-sm btn-ghost fees-stu-btn" data-id="${s.id}" title="Fees &amp; Installments">₹ Fees</button>
+          <button type="button" class="btn btn-sm ${s.isActive ? 'btn-ghost' : 'btn-success'} toggle-stu-btn" data-id="${s.id}" data-active="${s.isActive ? '1' : '0'}">
+            ${s.isActive ? 'Block' : 'Unblock'}
+          </button>
+          ${Number(s.dailyUsedSeconds) > 0 && Number(s.dailyAccessMinutes) > 0 ? `<button type="button" class="btn btn-sm btn-ghost reset-time-btn" data-id="${s.id}" title="Aaj ka time reset karein">↻ Reset Time</button>` : ''}
+          <button type="button" class="btn btn-sm btn-primary edit-stu-btn" data-id="${s.id}">Edit</button>
+          <button type="button" class="btn btn-sm btn-danger del-stu-btn" data-id="${s.id}">Delete</button>
+        </td>
+      </tr>
+    `
+    )
+    .join('');
+}
+
+document.getElementById('filterStuQuery').addEventListener('input', loadStudents);
+document.getElementById('filterStuInst').addEventListener('change', loadStudents);
+
+function setStudentPhotoPreview(dataUrl) {
+  currentStudentPhotoData = dataUrl || '';
+  const prev = document.getElementById('stuPhotoPreview');
+  const clrBtn = document.getElementById('clearStuPhotoBtn');
+  if (currentStudentPhotoData) {
+    prev.src = currentStudentPhotoData;
+    prev.style.display = 'inline-block';
+    clrBtn.style.display = 'inline-flex';
+  } else {
+    prev.style.display = 'none';
+    prev.removeAttribute('src');
+    clrBtn.style.display = 'none';
+  }
+}
+
+document.getElementById('stuPhotoFile').addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    const dataUrl = await compressImageToDataUrl(file, 220);
+    setStudentPhotoPreview(dataUrl);
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+});
+
+document.getElementById('clearStuPhotoBtn').addEventListener('click', () => {
+  document.getElementById('stuPhotoFile').value = '';
+  setStudentPhotoPreview('');
+});
+
+function resetStudentForm() {
+  document.getElementById('editStudentDbId').value = '';
+  document.getElementById('studentForm').reset();
+  document.getElementById('stuId').disabled = false;
+  document.getElementById('stuDailyMinutes').value = '0';
+  document.getElementById('stuTotalFees').value = '0';
+  document.getElementById('stuInitialPaid').value = '0';
+  document.getElementById('stuInitialPaidGroup').style.display = 'block';
+  document.getElementById('stuInitialModeGroup').style.display = 'block';
+  document.getElementById('stuActive').checked = true;
+  setStudentPhotoPreview('');
+  renderSubjectCheckboxes(['eng-30']);
+  document.getElementById('studentFormHeading').textContent = 'Add New Student ID & Password';
+  document.getElementById('stuPwdHint').textContent = '';
+  document.getElementById('saveStudentBtn').textContent = 'Save Student';
+  document.getElementById('cancelStudentEditBtn').style.display = 'none';
+}
+
+document.getElementById('cancelStudentEditBtn').addEventListener('click', resetStudentForm);
+
+document.getElementById('studentForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const editId = document.getElementById('editStudentDbId').value;
+  const subjects = getCheckedSubjects();
+  if (subjects.length === 0) {
+    showAlert('Kam se kam 1 subject select karein.', 'error');
+    return;
+  }
+  const payload = {
+    instituteId: document.getElementById('stuInstitute').value,
+    studentId: document.getElementById('stuId').value.trim(),
+    fullName: document.getElementById('stuName').value.trim(),
+    password: document.getElementById('stuPwd').value,
+    dailyAccessMinutes: Number(document.getElementById('stuDailyMinutes').value || 0),
+    photoData: currentStudentPhotoData,
+    totalFees: Math.max(0, Math.round(Number(document.getElementById('stuTotalFees').value || 0))),
+    subjects,
+    isActive: document.getElementById('stuActive').checked
+  };
+  if (!editId) {
+    payload.initialPaidAmount = Math.max(0, Math.round(Number(document.getElementById('stuInitialPaid').value || 0)));
+    payload.initialPaymentMode = document.getElementById('stuInitialMode').value;
+  }
+
+  try {
+    if (editId) {
+      await apiJson(`/api/admin/students/${editId}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload)
+      });
+      showAlert('Student updated successfully!');
+    } else {
+      await apiJson('/api/admin/students', {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      showAlert(`Student "${payload.studentId.toUpperCase()}" created!`);
+    }
+    resetStudentForm();
+    await Promise.all([loadStudents(), loadCloudStatus()]);
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+});
+
+document.getElementById('studentsTableBody').addEventListener('click', async (e) => {
+  const feesBtn = e.target.closest('.fees-stu-btn');
+  if (feesBtn) {
+    openInstallmentModal(Number(feesBtn.dataset.id));
+    return;
+  }
+
+  const toggleBtn = e.target.closest('.toggle-stu-btn');
+  if (toggleBtn) {
+    const id = Number(toggleBtn.dataset.id);
+    const currentlyActive = toggleBtn.dataset.active === '1';
+    try {
+      await apiJson(`/api/admin/students/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ isActive: !currentlyActive })
+      });
+      showAlert(currentlyActive ? 'Student ko BLOCK kar diya gaya hai.' : 'Student ko UNBLOCK kar diya gaya hai.');
+      await Promise.all([loadStudents(), loadCloudStatus()]);
+    } catch (err) {
+      showAlert(err.message, 'error');
+    }
+    return;
+  }
+
+  const resetBtn = e.target.closest('.reset-time-btn');
+  if (resetBtn) {
+    const id = Number(resetBtn.dataset.id);
+    try {
+      await apiJson(`/api/admin/students/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ resetDailyUsage: true })
+      });
+      showAlert('Student ka aaj ka online practice time reset kar diya gaya hai.');
+      await Promise.all([loadStudents(), loadCloudStatus()]);
+    } catch (err) {
+      showAlert(err.message, 'error');
+    }
+    return;
+  }
+
+  const editBtn = e.target.closest('.edit-stu-btn');
+  if (editBtn) {
+    const s = cachedStudents.find((item) => item.id === Number(editBtn.dataset.id));
+    if (!s) return;
+    document.getElementById('editStudentDbId').value = String(s.id);
+    document.getElementById('stuInstitute').value = s.instituteId;
+    document.getElementById('stuId').value = s.studentId;
+    document.getElementById('stuId').disabled = true;
+    document.getElementById('stuName').value = s.fullName;
+    document.getElementById('stuPwd').value = '';
+    document.getElementById('stuPwdHint').textContent = '(leave blank to keep old password)';
+    const dMin = String(Number(s.dailyAccessMinutes) || 0);
+    const sel = document.getElementById('stuDailyMinutes');
+    sel.value = Array.from(sel.options).some((o) => o.value === dMin) ? dMin : '0';
+    document.getElementById('stuActive').checked = Boolean(s.isActive);
+    document.getElementById('stuTotalFees').value = String(Number(s.fees?.totalFees) || 0);
+    document.getElementById('stuInitialPaidGroup').style.display = 'none';
+    document.getElementById('stuInitialModeGroup').style.display = 'none';
+    setStudentPhotoPreview(s.photoData || '');
+    renderSubjectCheckboxes(s.subjects || []);
+    document.getElementById('studentFormHeading').textContent = `Edit Student: ${s.studentId}`;
+    document.getElementById('saveStudentBtn').textContent = 'Update Student';
+    document.getElementById('cancelStudentEditBtn').style.display = 'inline-flex';
+    return;
+  }
+
+  const delBtn = e.target.closest('.del-stu-btn');
+  if (delBtn) {
+    const id = Number(delBtn.dataset.id);
+    if (delBtn.dataset.confirm !== '1') {
+      delBtn.dataset.confirm = '1';
+      delBtn.textContent = 'Confirm?';
+      setTimeout(() => {
+        if (delBtn.isConnected) {
+          delBtn.dataset.confirm = '';
+          delBtn.textContent = 'Delete';
+        }
+      }, 3000);
+      return;
+    }
+    try {
+      await apiJson(`/api/admin/students/${id}`, { method: 'DELETE' });
+      showAlert('Student deleted.');
+      await Promise.all([loadStudents(), loadCloudStatus()]);
+    } catch (err) {
+      showAlert(err.message, 'error');
+    }
+  }
+});
+
+// --- Bulk Student Creation via Excel (.xlsx / .csv) ---
+let parsedExcelRawRows = null;
+let parsedExcelStudents = [];
+
+document.getElementById('downloadStuSampleXlsxBtn').addEventListener('click', () => {
+  const bytes = buildSampleXlsxUint8Array();
+  const blob = new Blob([bytes], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'gcctbc-students-template.xlsx';
+  a.click();
+});
+
+document.getElementById('downloadStuSampleCsvBtn').addEventListener('click', () => {
+  const csv = buildSampleCsvText();
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'gcctbc-students-template.csv';
+  a.click();
+});
+
+function refreshExcelPreview() {
+  const wrap = document.getElementById('excelPreviewWrap');
+  if (!parsedExcelRawRows) {
+    wrap.style.display = 'none';
+    return;
+  }
+  try {
+    const items = mapExcelRowsToStudents(parsedExcelRawRows, {
+      instituteId: document.getElementById('excelDefaultInst').value,
+      password: document.getElementById('excelDefaultPwd').value,
+      dailyAccessMinutes: Number(document.getElementById('excelDefaultDaily').value || 0),
+      subjects: getCheckedSubjects()
+    });
+    parsedExcelStudents = items;
+    const validCount = items.filter((i) => !i.error).length;
+    const errorCount = items.length - validCount;
+    const existingIds = new Set(cachedStudents.map((s) => String(s.studentId).toUpperCase()));
+    const dupMode = document.getElementById('excelDuplicateMode').value;
+
+    document.getElementById('excelPreviewStats').innerHTML =
+      `Total Rows: <strong>${items.length}</strong> &nbsp;|&nbsp; Ready: <span class="badge badge-pass">${validCount}</span>` +
+      (errorCount > 0 ? ` &nbsp;|&nbsp; Errors: <span class="badge badge-fail">${errorCount}</span>` : '');
+
+    document.getElementById('confirmExcelImportBtn').disabled = validCount === 0;
+    document.getElementById('excelPreviewTableBody').innerHTML = items
+      .map((item) => {
+        const exists = existingIds.has(item.studentId);
+        let statusHtml = '<span class="badge badge-pass">New Ready</span>';
+        if (item.error) {
+          statusHtml = `<span class="badge badge-fail">${escapeHtml(item.error)}</span>`;
+        } else if (exists) {
+          statusHtml =
+            dupMode === 'update'
+              ? '<span class="badge badge-info">Will Update</span>'
+              : '<span class="badge badge-fail">Exists (Skip)</span>';
+        }
+        const timeLabel = item.dailyAccessMinutes <= 0 ? 'Full Day' : `${item.dailyAccessMinutes / 60} Hr`;
+        const feeLabel = item.totalFees > 0 ? `₹${item.initialPaidAmount} / ₹${item.totalFees}` : '-';
+        return `
+          <tr>
+            <td>${item.rowNumber}</td>
+            <td><strong>${escapeHtml(item.studentId || '-')}</strong></td>
+            <td>${escapeHtml(item.fullName || '-')}</td>
+            <td>${escapeHtml(item.instituteId)}</td>
+            <td><code>${escapeHtml(item.password ? '••••' : 'Missing')}</code></td>
+            <td>${escapeHtml(item.subjects.join(', '))}</td>
+            <td>${escapeHtml(timeLabel)}</td>
+            <td>${escapeHtml(feeLabel)}</td>
+            <td>${statusHtml}</td>
+          </tr>
+        `;
+      })
+      .join('');
+    wrap.style.display = 'block';
+  } catch (err) {
+    parsedExcelRawRows = null;
+    parsedExcelStudents = [];
+    wrap.style.display = 'none';
+    showAlert(err.message, 'error');
+  }
+}
+
+document.getElementById('stuExcelFile').addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    const buf = await file.arrayBuffer();
+    parsedExcelRawRows = await parseExcelBufferToRows(buf, file.name);
+    refreshExcelPreview();
+  } catch (err) {
+    parsedExcelRawRows = null;
+    parsedExcelStudents = [];
+    document.getElementById('excelPreviewWrap').style.display = 'none';
+    showAlert(err.message, 'error');
+  }
+});
+
+['excelDefaultInst', 'excelDefaultPwd', 'excelDefaultDaily', 'excelDuplicateMode'].forEach((id) => {
+  document.getElementById(id).addEventListener('change', refreshExcelPreview);
+  if (id === 'excelDefaultPwd') document.getElementById(id).addEventListener('input', refreshExcelPreview);
+});
+
+document.getElementById('clearExcelImportBtn').addEventListener('click', () => {
+  document.getElementById('stuExcelFile').value = '';
+  parsedExcelRawRows = null;
+  parsedExcelStudents = [];
+  document.getElementById('excelPreviewWrap').style.display = 'none';
+});
+
+document.getElementById('confirmExcelImportBtn').addEventListener('click', async () => {
+  const validRows = parsedExcelStudents.filter((r) => !r.error);
+  if (validRows.length === 0) {
+    showAlert('No valid rows found in Excel file.', 'error');
+    return;
+  }
+  const btn = document.getElementById('confirmExcelImportBtn');
+  const mode = document.getElementById('excelDuplicateMode').value;
+  btn.disabled = true;
+  let totalInserted = 0;
+  let totalUpdated = 0;
+  let totalSkipped = 0;
+  const allErrors = [];
+  const BATCH_SIZE = 25;
+
+  try {
+    for (let i = 0; i < validRows.length; i += BATCH_SIZE) {
+      const chunk = validRows.slice(i, i + BATCH_SIZE);
+      btn.textContent = `Importing ${Math.min(i + chunk.length, validRows.length)} / ${validRows.length}...`;
+      const res = await apiJson('/api/admin/students/bulk', {
+        method: 'POST',
+        body: JSON.stringify({ students: chunk, mode })
+      });
+      totalInserted += res.inserted || 0;
+      totalUpdated += res.updated || 0;
+      totalSkipped += res.skipped || 0;
+      if (Array.isArray(res.errors)) allErrors.push(...res.errors);
+    }
+
+    document.getElementById('stuExcelFile').value = '';
+    parsedExcelRawRows = null;
+    parsedExcelStudents = [];
+    document.getElementById('excelPreviewWrap').style.display = 'none';
+    await Promise.all([loadStudents(), loadCloudStatus()]);
+    showAlert(
+      `Excel Import Complete! Created: ${totalInserted}, Updated: ${totalUpdated}, Skipped: ${totalSkipped}` +
+        (allErrors.length ? ` (${allErrors.length} errors)` : ''),
+      allErrors.length > 0 && totalInserted === 0 && totalUpdated === 0 ? 'error' : 'success'
+    );
+  } catch (err) {
+    showAlert(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '🚀 Create Valid Students';
+  }
+});
+
+// --- Institutes & Photo Upload ---
+async function loadInstitutes() {
+  const data = await apiJson('/api/admin/institutes');
+  cachedInstitutes = data.institutes || [];
+  const grid = document.getElementById('institutesEditorGrid');
+  grid.innerHTML = cachedInstitutes
+    .map(
+      (inst) => `
+      <div class="portlet" style="padding:16px;" data-inst-card="${escapeHtml(inst.id)}">
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">
+          <img id="preview-${escapeHtml(inst.id)}" class="institute-avatar" src="${escapeHtml(inst.photoData)}" alt="${escapeHtml(inst.name)}" />
+          <div>
+            <strong>${escapeHtml(inst.id)}</strong>
+            <div style="font-size:12px;color:var(--muted);">Upload custom Photo / Logo</div>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Institute Name</label>
+          <input id="instName-${escapeHtml(inst.id)}" class="form-control" type="text" value="${escapeHtml(inst.name)}" />
+        </div>
+        <div class="form-group">
+          <label>Institute Address</label>
+          <input id="instAddr-${escapeHtml(inst.id)}" class="form-control" type="text" value="${escapeHtml(inst.address)}" />
+        </div>
+        <div class="form-group">
+          <label>Upload New Photo / Logo</label>
+          <input type="file" accept="image/*" class="form-control inst-photo-file" data-inst="${escapeHtml(inst.id)}" />
+        </div>
+        <button type="button" class="btn btn-primary save-inst-btn" data-inst="${escapeHtml(inst.id)}">Save ${escapeHtml(inst.id)} Details</button>
+      </div>
+    `
+    )
+    .join('');
+}
+
+const pendingInstitutePhotos = {};
+
+document.getElementById('institutesEditorGrid').addEventListener('change', async (e) => {
+  const fileInput = e.target.closest('.inst-photo-file');
+  if (!fileInput || !fileInput.files?.[0]) return;
+  const instId = fileInput.dataset.inst;
+  try {
+    const dataUrl = await compressImageToDataUrl(fileInput.files[0]);
+    pendingInstitutePhotos[instId] = dataUrl;
+    document.getElementById(`preview-${instId}`).src = dataUrl;
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+});
+
+document.getElementById('institutesEditorGrid').addEventListener('click', async (e) => {
+  const btn = e.target.closest('.save-inst-btn');
+  if (!btn) return;
+  const instId = btn.dataset.inst;
+  try {
+    const payload = {
+      name: document.getElementById(`instName-${instId}`).value.trim(),
+      address: document.getElementById(`instAddr-${instId}`).value.trim()
+    };
+    if (pendingInstitutePhotos[instId]) {
+      payload.photoData = pendingInstitutePhotos[instId];
+    }
+    await apiJson(`/api/admin/institutes/${instId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    });
+    delete pendingInstitutePhotos[instId];
+    await loadCloudStatus();
+    showAlert(`${instId} Institute details & photo updated!`);
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+});
+
+// --- Passages CRUD ---
+async function loadPassages() {
+  const q = document.getElementById('filterQuery').value.trim();
+  const language = document.getElementById('filterLang').value;
+  const speed = document.getElementById('filterSpeed').value;
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  if (language) params.set('language', language);
+  if (speed) params.set('speed', speed);
+
+  const data = await apiJson(`/api/admin/passages?${params.toString()}`);
+  cachedPassages = data.passages || [];
+  document.getElementById('passageCountBadge').textContent = String(cachedPassages.length);
+
+  const tbody = document.getElementById('passagesTableBody');
+  if (cachedPassages.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--muted);">No passages found.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = cachedPassages
+    .map(
+      (p) => `
+      <tr>
+        <td>#${p.id}</td>
+        <td><strong>${escapeHtml(p.title)}</strong></td>
+        <td>${escapeHtml(LANGUAGE_LABELS[p.language] || p.language)}</td>
+        <td>${p.speed} WPM</td>
+        <td>${p.wordCount}</td>
+        <td>
+          <span class="badge ${p.isActive ? 'badge-pass' : 'badge-fail'}">
+            ${p.isActive ? 'Active' : 'Hidden'}
+          </span>
+        </td>
+        <td style="white-space:nowrap;">
+          <a class="btn btn-sm btn-ghost" href="practice.html?language=${p.language}&timed=yes&speed=${p.speed}&passageId=${p.id}" target="_blank">Test</a>
+          <button type="button" class="btn btn-sm btn-primary edit-btn" data-id="${p.id}">Edit</button>
+          <button type="button" class="btn btn-sm btn-danger delete-btn" data-id="${p.id}">Delete</button>
+        </td>
+      </tr>
+    `
+    )
+    .join('');
+}
+
+document.getElementById('filterQuery').addEventListener('input', loadPassages);
+document.getElementById('filterLang').addEventListener('change', loadPassages);
+document.getElementById('filterSpeed').addEventListener('change', loadPassages);
+
+document.getElementById('passagesTableBody').addEventListener('click', async (e) => {
+  const editBtn = e.target.closest('.edit-btn');
+  if (editBtn) {
+    const p = cachedPassages.find((item) => item.id === Number(editBtn.dataset.id));
+    if (!p) return;
+    document.getElementById('editPassageId').value = String(p.id);
+    document.getElementById('pTitle').value = p.title;
+    document.getElementById('pLang').value = p.language;
+    document.getElementById('pSpeed').value = String(p.speed);
+    document.getElementById('pContent').value = p.content;
+    document.getElementById('pActive').checked = Boolean(p.isActive);
+    document.getElementById('formModeHeading').textContent = `Edit Passage #${p.id}`;
+    document.getElementById('savePassageBtn').textContent = 'Update Passage';
+    document.getElementById('cancelEditBtn').style.display = 'inline-flex';
+    updateWordPreview();
+    switchTab('addTab');
+    return;
+  }
+
+  const delBtn = e.target.closest('.delete-btn');
+  if (delBtn) {
+    const id = Number(delBtn.dataset.id);
+    if (delBtn.dataset.confirm !== '1') {
+      delBtn.dataset.confirm = '1';
+      delBtn.textContent = 'Confirm?';
+      setTimeout(() => {
+        if (delBtn.isConnected) {
+          delBtn.dataset.confirm = '';
+          delBtn.textContent = 'Delete';
+        }
+      }, 3000);
+      return;
+    }
+    try {
+      await apiJson(`/api/admin/passages/${id}`, { method: 'DELETE' });
+      showAlert(`Passage #${id} deleted.`);
+      await Promise.all([loadPassages(), loadCloudStatus()]);
+    } catch (err) {
+      showAlert(err.message, 'error');
+    }
+  }
+});
+
+function resetPassageForm() {
+  document.getElementById('editPassageId').value = '';
+  document.getElementById('passageForm').reset();
+  document.getElementById('pActive').checked = true;
+  document.getElementById('formModeHeading').textContent = 'Add New Passage';
+  document.getElementById('savePassageBtn').textContent = 'Save Passage';
+  document.getElementById('cancelEditBtn').style.display = 'none';
+  updateWordPreview();
+}
+
+function updateWordPreview() {
+  const txt = document.getElementById('pContent').value.trim();
+  const words = txt ? txt.split(/\s+/).length : 0;
+  document.getElementById('pWordCountPreview').textContent = `(${words} words)`;
+}
+
+document.getElementById('pContent').addEventListener('input', updateWordPreview);
+document.getElementById('cancelEditBtn').addEventListener('click', () => {
+  resetPassageForm();
+  switchTab('passagesTab');
+});
+
+document.getElementById('passageForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const editId = document.getElementById('editPassageId').value;
+  const payload = {
+    title: document.getElementById('pTitle').value.trim(),
+    language: document.getElementById('pLang').value,
+    speed: Number(document.getElementById('pSpeed').value),
+    content: document.getElementById('pContent').value,
+    isActive: document.getElementById('pActive').checked
+  };
+
+  try {
+    if (editId) {
+      await apiJson(`/api/admin/passages/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
+      showAlert('Passage updated successfully!');
+    } else {
+      await apiJson('/api/admin/passages', { method: 'POST', body: JSON.stringify(payload) });
+      showAlert('New passage added successfully!');
+    }
+    resetPassageForm();
+    await Promise.all([loadPassages(), loadCloudStatus()]);
+    switchTab('passagesTab');
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+});
+
+// Backup, Restore & Bulk Import / Export
+document.getElementById('restoreMode').addEventListener('change', () => {
+  const isReplace = document.getElementById('restoreMode').value === 'replace';
+  document.getElementById('restoreReplaceConfirmWrap').style.display = isReplace ? 'block' : 'none';
+  if (!isReplace) document.getElementById('restoreReplaceConfirm').checked = false;
+});
+
+document.getElementById('exportFullBackupBtn').addEventListener('click', async () => {
+  try {
+    const backup = await apiJson('/api/admin/backup');
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    const dateStr = new Date().toISOString().slice(0, 10);
+    a.href = URL.createObjectURL(blob);
+    a.download = `gcctbc-full-backup-suraj-prajapati-${dateStr}.json`;
+    a.click();
+    showAlert(`Full backup downloaded (${(backup.passages || []).length} passages, ${(backup.students || []).length} students).`);
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+});
+
+document.getElementById('restoreBackupBtn').addEventListener('click', async () => {
+  const fileInput = document.getElementById('restoreBackupFile');
+  const file = fileInput.files && fileInput.files[0];
+  if (!file) {
+    showAlert('Pehle backup .json file select karein.', 'error');
+    return;
+  }
+  const mode = document.getElementById('restoreMode').value;
+  if (mode === 'replace' && !document.getElementById('restoreReplaceConfirm').checked) {
+    showAlert('Replace All restore ke liye confirmation checkbox tick karein.', 'error');
+    return;
+  }
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    const res = await apiJson('/api/admin/restore', {
+      method: 'POST',
+      body: JSON.stringify({ mode, backup: parsed })
+    });
+    fileInput.value = '';
+    document.getElementById('restoreReplaceConfirm').checked = false;
+    await Promise.all([loadPassages(), loadStudents(), loadPortalStatus(), loadCloudStatus()]);
+    const c = res.counts || {};
+    const syncNote = res.cloudPublished ? ' aur online publish ho gaya hai!' : '';
+    showAlert(
+      `Backup restored (${mode}): ${c.passages || 0} passages, ${c.students || 0} students, ${c.institutes || 0} institutes${syncNote}`
+    );
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+});
+
+document.getElementById('importFileBtn').addEventListener('click', async () => {
+  const fileInput = document.getElementById('bulkFile');
+  const file = fileInput.files && fileInput.files[0];
+  if (!file) {
+    showAlert('Please choose a .json or .txt file first.', 'error');
+    return;
+  }
+  try {
+    const text = await file.text();
+    if (file.name.toLowerCase().endsWith('.json')) {
+      const parsed = JSON.parse(text);
+      const list = Array.isArray(parsed) ? parsed : parsed.passages;
+      const res = await apiJson('/api/admin/passages/bulk', {
+        method: 'POST',
+        body: JSON.stringify({ passages: list })
+      });
+      showAlert(`Imported ${res.inserted} passage(s).`);
+    } else {
+      const title = file.name.replace(/\.[^.]+$/, '');
+      await apiJson('/api/admin/passages', {
+        method: 'POST',
+        body: JSON.stringify({
+          title,
+          language: document.getElementById('txtDefaultLang').value,
+          speed: Number(document.getElementById('txtDefaultSpeed').value),
+          content: text,
+          isActive: true
+        })
+      });
+      showAlert(`Imported "${title}" from TXT file.`);
+    }
+    fileInput.value = '';
+    await Promise.all([loadPassages(), loadCloudStatus()]);
+    switchTab('passagesTab');
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+});
+
+document.getElementById('exportJsonBtn').addEventListener('click', () => {
+  const exportData = cachedPassages.map(({ title, language, speed, content, isActive }) => ({
+    title,
+    language,
+    speed,
+    content,
+    isActive: Boolean(isActive)
+  }));
+  const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `gcctbc-passages-suraj-prajapati.json`;
+  a.click();
+});
+
+// --- Fees Report, Installments & Official Receipts ---
+function renderFeesReport() {
+  const q = (document.getElementById('filterFeeQuery')?.value || '').trim().toLowerCase();
+  const instFilter = document.getElementById('filterFeeInst')?.value || '';
+  const statusFilter = document.getElementById('filterFeeStatus')?.value || '';
+
+  let sumTotal = 0;
+  let sumPaid = 0;
+  let sumRemaining = 0;
+  let receiptsCount = 0;
+
+  const filtered = cachedStudents.filter((s) => {
+    const f = s.fees || {};
+    if (instFilter && s.instituteId !== instFilter) return false;
+    if (statusFilter && f.feeStatus !== statusFilter) return false;
+    if (q) {
+      const hay = `${s.studentId} ${s.fullName} ${f.receiptNumber || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  for (const s of filtered) {
+    const f = s.fees || {};
+    sumTotal += Number(f.totalFees) || 0;
+    sumPaid += Number(f.paidFees) || 0;
+    sumRemaining += Number(f.remainingFees) || 0;
+    if (f.receiptNumber) receiptsCount++;
+  }
+
+  document.getElementById('kpiTotalFees').textContent = formatInr(sumTotal);
+  document.getElementById('kpiPaidFees').textContent = formatInr(sumPaid);
+  document.getElementById('kpiRemainingFees').textContent = formatInr(sumRemaining);
+  document.getElementById('kpiReceiptsCount').textContent = String(receiptsCount);
+
+  const tbody = document.getElementById('feesTableBody');
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--muted);">No student fee records match this filter.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = filtered
+    .map((s) => {
+      const f = s.fees || {};
+      const statusBadge =
+        f.feeStatus === 'PAID'
+          ? `<div><span class="badge badge-pass">PAID IN FULL</span><div style="font-size:12px;margin-top:3px;">Receipt: <code>${escapeHtml(f.receiptNumber || '-')}</code></div></div>`
+          : f.feeStatus === 'PENDING'
+          ? '<span class="badge badge-fail">PENDING</span>'
+          : '<span class="badge badge-info">NOT SET</span>';
+      return `
+        <tr>
+          <td>
+            <div style="display:flex;align-items:center;gap:8px;">
+              ${s.photoData ? `<img class="student-thumb" src="${escapeHtml(s.photoData)}" alt="" />` : ''}
+              <div><strong>${escapeHtml(s.fullName)}</strong><div style="font-size:11px;color:var(--muted);">${escapeHtml(s.studentId)}</div></div>
+            </div>
+          </td>
+          <td><span class="badge badge-info">${escapeHtml(s.instituteId)}</span></td>
+          <td><strong>${formatInr(f.totalFees)}</strong></td>
+          <td>${formatInr(f.paidFees)} <small style="color:var(--muted);">(${f.installmentCount || 0}/5)</small></td>
+          <td style="font-weight:700;color:${(f.remainingFees || 0) > 0 ? '#b45309' : '#15803d'};">${formatInr(f.remainingFees)}</td>
+          <td>${statusBadge}</td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="btn btn-sm btn-primary manage-fee-btn" data-id="${s.id}">Manage Fees</button>
+            ${f.feeStatus === 'PAID' ? `<button type="button" class="btn btn-sm btn-success view-receipt-btn" data-id="${s.id}">🧾 Receipt</button>` : ''}
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+}
+
+document.getElementById('filterFeeQuery').addEventListener('input', renderFeesReport);
+document.getElementById('filterFeeInst').addEventListener('change', renderFeesReport);
+document.getElementById('filterFeeStatus').addEventListener('change', renderFeesReport);
+
+function findInstituteInfo(instituteId) {
+  return cachedInstitutes.find((i) => i.id === instituteId) || { id: instituteId, name: instituteId, address: '' };
+}
+
+function openReceiptModalForStudent(student) {
+  if (!student) return;
+  activeReceiptStudent = student;
+  document.getElementById('receiptModalBody').innerHTML = buildOfficialReceiptHtml(
+    student,
+    findInstituteInfo(student.instituteId)
+  );
+  document.getElementById('receiptModal').classList.remove('hidden');
+}
+
+document.getElementById('closeReceiptModalBtn').addEventListener('click', () => {
+  document.getElementById('receiptModal').classList.add('hidden');
+});
+document.getElementById('printReceiptBtn').addEventListener('click', () => {
+  window.print();
+});
+document.getElementById('downloadReceiptBtn').addEventListener('click', () => {
+  if (!activeReceiptStudent) return;
+  downloadOfficialReceiptHtml(activeReceiptStudent, findInstituteInfo(activeReceiptStudent.instituteId));
+});
+
+function renderInstallmentModalBody(student) {
+  const f = student.fees || {};
+  document.getElementById('instModalTitle').textContent = `Fees & Installments — ${student.fullName} (${student.studentId})`;
+  document.getElementById('modalTotalFeesInput').value = String(Number(f.totalFees) || 0);
+  document.getElementById('instModalSummary').innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+      <div>
+        <div><strong>Total Fees:</strong> ${formatInr(f.totalFees)} &nbsp;|&nbsp; <strong>Paid:</strong> <span style="color:#15803d;font-weight:700;">${formatInr(f.paidFees)}</span> &nbsp;|&nbsp; <strong>Remaining:</strong> <span style="color:${(f.remainingFees || 0) > 0 ? '#b45309' : '#15803d'};font-weight:700;">${formatInr(f.remainingFees)}</span></div>
+        <div style="font-size:12px;color:var(--muted);margin-top:4px;">Installments: <strong>${f.installmentCount || 0} / 5</strong> ${f.receiptNumber ? `• Receipt No: <code>${escapeHtml(f.receiptNumber)}</code>` : ''}</div>
+      </div>
+      ${f.feeStatus === 'PAID' ? `<button type="button" id="modalOpenReceiptBtn" class="btn btn-sm btn-success">🧾 View / Download Receipt</button>` : ''}
+    </div>
+  `;
+
+  const tbody = document.getElementById('instModalHistoryBody');
+  const installments = f.installments || [];
+  if (installments.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--muted);">Abhi koi installment add nahi hui hai.</td></tr>';
+  } else {
+    tbody.innerHTML = installments
+      .map(
+        (inst) => `
+        <tr>
+          <td>#${inst.installmentNo}</td>
+          <td><strong>${formatInr(inst.amount)}</strong></td>
+          <td>${escapeHtml(inst.paymentMode)}</td>
+          <td>${escapeHtml(inst.note || '-')}</td>
+          <td>${new Date(inst.paidAt).toLocaleDateString('en-IN')}</td>
+          <td><button type="button" class="btn btn-sm btn-danger del-inst-btn" data-inst-id="${inst.id}">Delete</button></td>
+        </tr>
+      `
+      )
+      .join('');
+  }
+
+  const addForm = document.getElementById('addInstallmentForm');
+  const submitBtn = document.getElementById('submitNewInstBtn');
+  const hint = document.getElementById('newInstLimitHint');
+  if ((f.totalFees || 0) <= 0) {
+    submitBtn.disabled = true;
+    hint.textContent = 'Pehle upar Total Course Fees set karein.';
+  } else if ((f.installmentCount || 0) >= 5) {
+    submitBtn.disabled = true;
+    hint.textContent = 'Maximum 5 installments complete ho chuki hain.';
+  } else if ((f.remainingFees || 0) <= 0) {
+    submitBtn.disabled = true;
+    hint.textContent = 'Poori fees jama ho chuki hai! Official Receipt ready hai.';
+  } else {
+    submitBtn.disabled = false;
+    hint.textContent = `Remaining: ${formatInr(f.remainingFees)} • Installment #${(f.installmentCount || 0) + 1} of 5`;
+    document.getElementById('newInstAmount').max = String(f.remainingFees);
+    addForm.querySelector('#newInstAmount').value = '';
+    addForm.querySelector('#newInstNote').value = `${(f.installmentCount || 0) + 1} Installment`;
+  }
+}
+
+function openInstallmentModal(studentDbId) {
+  const s = cachedStudents.find((item) => item.id === studentDbId);
+  if (!s) return;
+  activeInstallmentStudentId = s.id;
+  renderInstallmentModalBody(s);
+  document.getElementById('installmentModal').classList.remove('hidden');
+}
+
+document.getElementById('closeInstModalBtn').addEventListener('click', () => {
+  document.getElementById('installmentModal').classList.add('hidden');
+  activeInstallmentStudentId = null;
+});
+
+document.getElementById('instModalSummary').addEventListener('click', (e) => {
+  if (e.target.closest('#modalOpenReceiptBtn')) {
+    const s = cachedStudents.find((item) => item.id === activeInstallmentStudentId);
+    if (s) openReceiptModalForStudent(s);
+  }
+});
+
+document.getElementById('totalFeesQuickForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!activeInstallmentStudentId) return;
+  const totalFees = Math.max(0, Math.round(Number(document.getElementById('modalTotalFeesInput').value || 0)));
+  try {
+    const res = await apiJson(`/api/admin/students/${activeInstallmentStudentId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ totalFees })
+    });
+    await loadStudents();
+    renderInstallmentModalBody(res.student);
+    showAlert('Total Fees updated!');
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+});
+
+document.getElementById('addInstallmentForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!activeInstallmentStudentId) return;
+  const amount = Math.round(Number(document.getElementById('newInstAmount').value || 0));
+  const paymentMode = document.getElementById('newInstMode').value;
+  const note = document.getElementById('newInstNote').value.trim();
+  try {
+    const res = await apiJson(`/api/admin/students/${activeInstallmentStudentId}/installments`, {
+      method: 'POST',
+      body: JSON.stringify({ amount, paymentMode, note })
+    });
+    await loadStudents();
+    renderInstallmentModalBody(res.student);
+    showAlert(
+      res.student.fees?.receiptNumber
+        ? `Installment added & Receipt ${res.student.fees.receiptNumber} generated!`
+        : 'Installment recorded!'
+    );
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+});
+
+document.getElementById('instModalHistoryBody').addEventListener('click', async (e) => {
+  const delBtn = e.target.closest('.del-inst-btn');
+  if (!delBtn) return;
+  try {
+    const res = await apiJson(`/api/admin/installments/${Number(delBtn.dataset.instId)}`, { method: 'DELETE' });
+    await loadStudents();
+    if (res.student) renderInstallmentModalBody(res.student);
+    showAlert('Installment removed.');
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+});
+
+document.getElementById('feesTableBody').addEventListener('click', (e) => {
+  const manageBtn = e.target.closest('.manage-fee-btn');
+  if (manageBtn) {
+    openInstallmentModal(Number(manageBtn.dataset.id));
+    return;
+  }
+  const receiptBtn = e.target.closest('.view-receipt-btn');
+  if (receiptBtn) {
+    const s = cachedStudents.find((item) => item.id === Number(receiptBtn.dataset.id));
+    if (s) openReceiptModalForStudent(s);
+  }
+});
+
+// --- Class Notifications CRUD ---
+async function loadNotifications() {
+  try {
+    const data = await apiJson('/api/admin/notifications');
+    cachedNotifications = data.notifications || [];
+    const tbody = document.getElementById('noticesTableBody');
+    if (cachedNotifications.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--muted);">Abhi koi class notification nahi hai.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = cachedNotifications
+      .map(
+        (n) => `
+        <tr>
+          <td><span class="badge badge-info">${escapeHtml(n.instituteId)}</span></td>
+          <td><strong>${escapeHtml(n.title)}</strong></td>
+          <td style="max-width:260px;white-space:pre-wrap;font-size:13px;">${escapeHtml(n.message)}</td>
+          <td><span class="badge ${n.isActive ? 'badge-pass' : 'badge-fail'}">${n.isActive ? 'Active' : 'Hidden'}</span></td>
+          <td style="font-size:12px;">${new Date(n.updatedAt || n.createdAt || Date.now()).toLocaleDateString('en-IN')}</td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="btn btn-sm btn-ghost toggle-notice-btn" data-id="${n.id}" data-active="${n.isActive ? '1' : '0'}">${n.isActive ? 'Hide' : 'Show'}</button>
+            <button type="button" class="btn btn-sm btn-primary edit-notice-btn" data-id="${n.id}">Edit</button>
+            <button type="button" class="btn btn-sm btn-danger del-notice-btn" data-id="${n.id}">Delete</button>
+          </td>
+        </tr>
+      `
+      )
+      .join('');
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+}
+
+function resetNoticeForm() {
+  document.getElementById('editNoticeId').value = '';
+  document.getElementById('noticeForm').reset();
+  document.getElementById('noticeInstitute').value = 'ALL';
+  document.getElementById('noticeActive').checked = true;
+  document.getElementById('noticeFormHeading').textContent = '📢 Add Class Notification (Student Login par dikhega)';
+  document.getElementById('saveNoticeBtn').textContent = 'Publish Notice';
+  document.getElementById('cancelNoticeEditBtn').style.display = 'none';
+}
+
+document.getElementById('cancelNoticeEditBtn').addEventListener('click', resetNoticeForm);
+
+document.getElementById('noticeForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const editId = document.getElementById('editNoticeId').value;
+  const payload = {
+    instituteId: document.getElementById('noticeInstitute').value,
+    title: document.getElementById('noticeTitle').value.trim(),
+    message: document.getElementById('noticeMessage').value.trim(),
+    isActive: document.getElementById('noticeActive').checked
+  };
+  try {
+    if (editId) {
+      await apiJson(`/api/admin/notifications/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
+      showAlert('Notification updated!');
+    } else {
+      await apiJson('/api/admin/notifications', { method: 'POST', body: JSON.stringify(payload) });
+      showAlert('Class Notification published! Students ko login karte hi dikhega.');
+    }
+    resetNoticeForm();
+    await loadNotifications();
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+});
+
+document.getElementById('noticesTableBody').addEventListener('click', async (e) => {
+  const toggleBtn = e.target.closest('.toggle-notice-btn');
+  if (toggleBtn) {
+    try {
+      await apiJson(`/api/admin/notifications/${Number(toggleBtn.dataset.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ isActive: toggleBtn.dataset.active !== '1' })
+      });
+      await loadNotifications();
+    } catch (err) {
+      showAlert(err.message, 'error');
+    }
+    return;
+  }
+  const editBtn = e.target.closest('.edit-notice-btn');
+  if (editBtn) {
+    const n = cachedNotifications.find((item) => item.id === Number(editBtn.dataset.id));
+    if (!n) return;
+    document.getElementById('editNoticeId').value = String(n.id);
+    document.getElementById('noticeInstitute').value = n.instituteId;
+    document.getElementById('noticeTitle').value = n.title;
+    document.getElementById('noticeMessage').value = n.message;
+    document.getElementById('noticeActive').checked = Boolean(n.isActive);
+    document.getElementById('noticeFormHeading').textContent = `Edit Notification #${n.id}`;
+    document.getElementById('saveNoticeBtn').textContent = 'Update Notice';
+    document.getElementById('cancelNoticeEditBtn').style.display = 'inline-flex';
+    return;
+  }
+  const delBtn = e.target.closest('.del-notice-btn');
+  if (delBtn) {
+    try {
+      await apiJson(`/api/admin/notifications/${Number(delBtn.dataset.id)}`, { method: 'DELETE' });
+      showAlert('Notification deleted.');
+      await loadNotifications();
+    } catch (err) {
+      showAlert(err.message, 'error');
+    }
+  }
+});
+
+// --- Results ---
+async function loadResults() {
+  try {
+    const inst = document.getElementById('filterResultsInst').value;
+    const qs = inst ? `?instituteId=${encodeURIComponent(inst)}` : '';
+    const data = await apiJson(`/api/admin/attempts${qs}`);
+    const tbody = document.getElementById('resultsTableBody');
+    const rows = data.attempts || [];
+    if (rows.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--muted);">No test attempts recorded yet.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = rows
+      .map(
+        (r) => `
+        <tr>
+          <td><span class="badge badge-info">${escapeHtml(r.institute)}</span></td>
+          <td><strong>${escapeHtml(r.studentName)}</strong> ${r.studentId ? `<small style="color:var(--muted)">(${escapeHtml(r.studentId)})</small>` : ''}</td>
+          <td>${escapeHtml(r.passageTitle)}</td>
+          <td>${escapeHtml(LANGUAGE_LABELS[r.language] || r.language)} ${r.speed} WPM</td>
+          <td><strong>${r.marks}</strong> / ${r.totalMarks}</td>
+          <td>${r.netWpm} WPM</td>
+          <td><span class="badge ${r.resultLabel === 'PASS' ? 'badge-pass' : 'badge-fail'}">${r.resultLabel}</span></td>
+          <td>${new Date(r.createdAt).toLocaleString()}</td>
+          <td><a class="btn btn-sm btn-ghost" href="result.html?id=${r.id}" target="_blank">Open</a></td>
+        </tr>
+      `
+      )
+      .join('');
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+}
+
+document.getElementById('refreshResultsBtn').addEventListener('click', loadResults);
+document.getElementById('filterResultsInst').addEventListener('change', loadResults);
+
+// --- Change Admin Password ---
+document.getElementById('passwordForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const res = await apiJson('/api/admin/change-password', {
+      method: 'POST',
+      body: JSON.stringify({
+        currentPassword: document.getElementById('curPwd').value,
+        newUsername: document.getElementById('newAdminUser').value.trim(),
+        newPassword: document.getElementById('newPwd').value
+      })
+    });
+    document.getElementById('passwordForm').reset();
+    document.getElementById('currentAdminUserLabel').textContent = res.username || 'admin';
+    showAlert(`Admin password updated! User ID: "${res.username}"`);
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+});
+
+checkAuth();

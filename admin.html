@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Portal — Developer by SURAJ PRAJAPATI</title>
+  <meta name="author" content="SURAJ PRAJAPATI" />
+  <link rel="stylesheet" href="css/style.css?v=15" />
+</head>
+<body>
+  <div class="page-wrap">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2>Admin Portal — Samarth &amp; Sumit Typing Institutes</h2>
+          <div class="subtitle">Developer by SURAJ PRAJAPATI</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <a href="index.html" class="btn btn-sm btn-white-outline">← Practice Home</a>
+          <button type="button" id="logoutBtn" class="btn btn-sm btn-white-outline" style="display:none;">Logout</button>
+        </div>
+      </div>
+
+      <div class="card-body">
+        <!-- Login View -->
+        <section id="loginView" style="max-width:440px;margin:16px auto;">
+          <h3 style="margin-top:0;">Admin Login</h3>
+          <p style="color:var(--muted);font-size:14px;">Sign in to manage Institutes, Photos, Students, Passages &amp; Results.</p>
+          <div id="loginError" class="alert alert-error" style="display:none;"></div>
+          <div id="loginSuccess" class="alert alert-success" style="display:none;"></div>
+
+          <form id="loginForm">
+            <div class="form-group">
+              <label for="loginUsername">Admin User ID</label>
+              <input id="loginUsername" class="form-control" type="text" value="admin" required />
+            </div>
+            <div class="form-group">
+              <label for="loginPassword">Password</label>
+              <input id="loginPassword" class="form-control" type="password" placeholder="Enter admin password" required />
+            </div>
+            <button type="submit" class="btn btn-primary" style="width:100%;">Sign In</button>
+          </form>
+        </section>
+
+        <!-- Dashboard View -->
+        <section id="dashboardView" style="display:none;">
+          <div id="adminAlert" class="alert" style="display:none;"></div>
+
+          <div class="portlet" style="padding:14px 16px;margin-bottom:16px;background:#f8fbff;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+              <div>
+                <strong>Student Portal Status:</strong>
+                <span id="portalStatusBadge" class="badge badge-pass" style="margin-left:6px;">ONLINE</span>
+                <span id="cloudStatusBadge" class="badge badge-info" style="margin-left:6px;">Checking Sync...</span>
+                <div style="font-size:12px;color:var(--muted);margin-top:4px;">
+                  <span id="portalTimerHint">Portal kitni der ON rahe (1 Hr, 1:30 Hr, 2 Hr, 3 Hr, Full Day) yahan se set karein; time khatam hote hi Portal apne aap Band ho jayega.</span>
+                  <span id="cloudStatusHint"></span>
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <select id="portalDuration" class="form-control" style="width:auto;padding:6px 10px;font-size:13px;" title="Portal Online Time">
+                  <option value="60">1 Hour</option>
+                  <option value="90">1 Hr 30 Min</option>
+                  <option value="120">2 Hours</option>
+                  <option value="180">3 Hours</option>
+                  <option value="360">6 Hours</option>
+                  <option value="720">12 Hours</option>
+                  <option value="1440">Full Day (24 Hours)</option>
+                  <option value="0" selected>Always ON (Unlimited)</option>
+                </select>
+                <button type="button" id="applyPortalTimerBtn" class="btn btn-sm btn-primary">Set Online Time</button>
+                <button type="button" id="publishOnlineBtn" class="btn btn-sm btn-primary" style="display:none;">☁ Publish Online</button>
+                <input id="portalOfflineMsg" class="form-control" type="text" style="width:210px;padding:6px 10px;font-size:13px;" placeholder="Offline message (optional)" />
+                <button type="button" id="togglePortalBtn" class="btn btn-sm btn-danger">Turn Portal OFF (Band)</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="tabs">
+            <button type="button" class="tab-btn active" data-tab="studentsTab">Students (<span id="studentCountBadge">0</span>)</button>
+            <button type="button" class="tab-btn" data-tab="excelStudentsTab">📊 Excel Bulk Students</button>
+            <button type="button" class="tab-btn" data-tab="feesTab">Fees &amp; Receipts</button>
+            <button type="button" class="tab-btn" data-tab="noticesTab">Notifications</button>
+            <button type="button" class="tab-btn" data-tab="institutesTab">Institutes &amp; Photos</button>
+            <button type="button" class="tab-btn" data-tab="passagesTab">Passages (<span id="passageCountBadge">0</span>)</button>
+            <button type="button" class="tab-btn" data-tab="addTab">+ Add / Edit Passage</button>
+            <button type="button" class="tab-btn" data-tab="bulkTab">Backup, Restore &amp; Cloud</button>
+            <button type="button" class="tab-btn" data-tab="resultsTab">Student Results</button>
+            <button type="button" class="tab-btn" data-tab="settingsTab">Change Password</button>
+          </div>
+
+          <!-- Tab: Students -->
+          <div id="studentsTab" class="tab-pane">
+            <div class="portlet" style="padding:16px;margin-bottom:16px;background:#fcfdff;">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+                <h4 id="studentFormHeading" style="margin:0;">Add New Student ID &amp; Password</h4>
+                <button type="button" id="openExcelBulkTabBtn" class="btn btn-sm btn-primary">📊 Bulk Create via Excel (.xlsx / .csv)</button>
+              </div>
+              <form id="studentForm">
+                <input type="hidden" id="editStudentDbId" value="" />
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label for="stuInstitute">Institute</label>
+                    <select id="stuInstitute" class="form-control">
+                      <option value="SAMARTH">Samarth Computer Typing Institute (Ashoknagar, Satpur, Nashik)</option>
+                      <option value="SUMIT">Sumit Computer Typing Institute (Pawan Nagar, Nashik)</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="stuId">Student Login ID</label>
+                    <input id="stuId" class="form-control" type="text" placeholder="e.g. SAMARTH102 or SUMIT102" required />
+                  </div>
+                </div>
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label for="stuName">Student Full Name</label>
+                    <input id="stuName" class="form-control" type="text" placeholder="e.g. Amit Kulkarni" required />
+                  </div>
+                  <div class="form-group">
+                    <label for="stuPwd">Password <span id="stuPwdHint" style="font-weight:400;color:var(--muted);"></span></label>
+                    <input id="stuPwd" class="form-control" type="text" placeholder="Min 4 chars" />
+                  </div>
+                </div>
+                <div class="form-row-2" style="align-items:end;">
+                  <div class="form-group">
+                    <label for="stuDailyMinutes">Daily Online Practice Time (Rozana Ghante)</label>
+                    <select id="stuDailyMinutes" class="form-control">
+                      <option value="60">1 Hour / Day</option>
+                      <option value="90">1 Hr 30 Min / Day</option>
+                      <option value="120">2 Hours / Day</option>
+                      <option value="180">3 Hours / Day</option>
+                      <option value="240">4 Hours / Day</option>
+                      <option value="300">5 Hours / Day</option>
+                      <option value="0" selected>Full Day (Unlimited)</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="stuPhotoFile">Student Photo <span style="font-weight:400;color:var(--muted);">(Optional — Zaroori nahi)</span></label>
+                    <div class="stu-photo-picker">
+                      <img id="stuPhotoPreview" class="student-thumb" style="display:none;" alt="Student Photo Preview" />
+                      <input id="stuPhotoFile" type="file" accept="image/*" class="form-control" style="flex:1;min-width:170px;" />
+                      <button type="button" id="clearStuPhotoBtn" class="btn btn-sm btn-ghost" style="display:none;">Remove</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="form-row-3" style="align-items:end;">
+                  <div class="form-group">
+                    <label for="stuTotalFees">Total Course Fees (₹) <span style="font-weight:400;color:var(--muted);">(Optional)</span></label>
+                    <input id="stuTotalFees" class="form-control" type="number" min="0" step="1" placeholder="e.g. 4000" value="0" />
+                  </div>
+                  <div class="form-group" id="stuInitialPaidGroup">
+                    <label for="stuInitialPaid">1st Installment Paid (₹) <span style="font-weight:400;color:var(--muted);">(Optional)</span></label>
+                    <input id="stuInitialPaid" class="form-control" type="number" min="0" step="1" placeholder="e.g. 1500" value="0" />
+                  </div>
+                  <div class="form-group" id="stuInitialModeGroup">
+                    <label for="stuInitialMode">Payment Mode</label>
+                    <select id="stuInitialMode" class="form-control">
+                      <option value="Cash">Cash</option>
+                      <option value="UPI / Online">UPI / Online</option>
+                      <option value="Bank Transfer">Bank Transfer</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="form-group" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin:0;">
+                    <input id="stuActive" type="checkbox" checked />
+                    <span>Active (Unblocked)</span>
+                  </label>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="submit" id="saveStudentBtn" class="btn btn-success">Save Student</button>
+                    <button type="button" id="cancelStudentEditBtn" class="btn btn-ghost" style="display:none;">Cancel</button>
+                  </div>
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;">
+                    <label style="margin:0;">Assign Subjects (1 or Multiple)</label>
+                    <div style="display:flex;gap:6px;">
+                      <button type="button" id="selectAllSubjectsBtn" class="btn btn-sm btn-ghost">Select All</button>
+                      <button type="button" id="clearSubjectsBtn" class="btn btn-sm btn-ghost">Clear</button>
+                    </div>
+                  </div>
+                  <div id="stuSubjectsGrid" class="subject-checks"></div>
+                </div>
+              </form>
+            </div>
+
+            <div class="form-row-2" style="margin-bottom:12px;">
+              <input id="filterStuQuery" class="form-control" type="text" placeholder="Search student ID or name..." />
+              <select id="filterStuInst" class="form-control">
+                <option value="">All Institutes</option>
+                <option value="SAMARTH">Samarth Computer Typing Institute</option>
+                <option value="SUMIT">Sumit Computer Typing Institute</option>
+              </select>
+            </div>
+
+            <div class="result-table-wrap">
+              <table class="table table-left">
+                <thead>
+                  <tr>
+                    <th>Student ID</th>
+                    <th>Full Name</th>
+                    <th>Institute</th>
+                    <th>Assigned Subjects</th>
+                    <th>Daily Time</th>
+                    <th>Fees</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="studentsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Tab: Bulk Excel Upload Students -->
+          <div id="excelStudentsTab" class="tab-pane" style="display:none;">
+            <div class="portlet" style="padding:16px;margin-bottom:16px;background:#f8fbff;">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px;">
+                <div>
+                  <h4 style="margin:0;">📊 Bulk Upload Student ID &amp; Password from Excel (.xlsx / .csv)</h4>
+                  <div style="font-size:12px;color:var(--muted);margin-top:2px;">
+                    Excel sheet mein Student ID, Full Name, Institute, Password, Subjects, Daily Hours, aur Fees bhar kar ek click mein saare students banayein.
+                  </div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" id="downloadStuSampleXlsxBtn" class="btn btn-sm btn-primary">⬇ Sample Excel (.xlsx)</button>
+                  <button type="button" id="downloadStuSampleCsvBtn" class="btn btn-sm btn-ghost">⬇ Sample CSV</button>
+                </div>
+              </div>
+
+              <div class="form-row-3" style="align-items:end;margin-bottom:10px;">
+                <div class="form-group" style="margin:0;">
+                  <label for="stuExcelFile">Choose Excel (.xlsx / .csv) File</label>
+                  <input id="stuExcelFile" type="file" accept=".xlsx,.csv,.xls" class="form-control" />
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label for="excelDefaultInst">Default Institute (if blank in Excel)</label>
+                  <select id="excelDefaultInst" class="form-control">
+                    <option value="SAMARTH">Samarth Computer Typing Institute</option>
+                    <option value="SUMIT">Sumit Computer Typing Institute</option>
+                  </select>
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label for="excelDefaultPwd">Default Password (if blank in Excel)</label>
+                  <input id="excelDefaultPwd" type="text" class="form-control" placeholder="e.g. 123456 (optional)" />
+                </div>
+              </div>
+
+              <div class="form-row-2" style="align-items:end;">
+                <div class="form-group" style="margin:0;">
+                  <label for="excelDefaultDaily">Default Daily Practice Time (if blank)</label>
+                  <select id="excelDefaultDaily" class="form-control">
+                    <option value="0" selected>Full Day (Unlimited)</option>
+                    <option value="60">1 Hour / Day</option>
+                    <option value="90">1 Hr 30 Min / Day</option>
+                    <option value="120">2 Hours / Day</option>
+                    <option value="180">3 Hours / Day</option>
+                    <option value="240">4 Hours / Day</option>
+                    <option value="300">5 Hours / Day</option>
+                  </select>
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label for="excelDuplicateMode">If Student ID already exists</label>
+                  <select id="excelDuplicateMode" class="form-control">
+                    <option value="skip" selected>Skip Existing Student IDs</option>
+                    <option value="update">Update Existing Students</option>
+                  </select>
+                </div>
+              </div>
+
+              <div id="excelPreviewWrap" style="display:none;margin-top:14px;border-top:1px solid var(--border);padding-top:12px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+                  <div id="excelPreviewStats" style="font-size:13px;"></div>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="button" id="confirmExcelImportBtn" class="btn btn-sm btn-success">🚀 Create Valid Students</button>
+                    <button type="button" id="clearExcelImportBtn" class="btn btn-sm btn-ghost">Clear</button>
+                  </div>
+                </div>
+                <div class="result-table-wrap" style="max-height:260px;overflow:auto;">
+                  <table class="table table-left" style="font-size:12px;">
+                    <thead>
+                      <tr>
+                        <th>Row</th>
+                        <th>Student ID</th>
+                        <th>Full Name</th>
+                        <th>Inst</th>
+                        <th>Password</th>
+                        <th>Subjects</th>
+                        <th>Time</th>
+                        <th>Fees</th>
+                        <th>Check</th>
+                      </tr>
+                    </thead>
+                    <tbody id="excelPreviewTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab: Fees & Receipts -->
+          <div id="feesTab" class="tab-pane" style="display:none;">
+            <div class="fee-kpi-grid" id="feeKpiGrid">
+              <div class="fee-kpi-card">
+                <div class="fee-kpi-label">Total Course Fees</div>
+                <div class="fee-kpi-value" id="kpiTotalFees">₹0</div>
+              </div>
+              <div class="fee-kpi-card">
+                <div class="fee-kpi-label">Collected Fees</div>
+                <div class="fee-kpi-value" id="kpiPaidFees" style="color:#15803d;">₹0</div>
+              </div>
+              <div class="fee-kpi-card">
+                <div class="fee-kpi-label">Remaining Pending</div>
+                <div class="fee-kpi-value" id="kpiRemainingFees" style="color:#b45309;">₹0</div>
+              </div>
+              <div class="fee-kpi-card">
+                <div class="fee-kpi-label">Receipts Issued (Full Paid)</div>
+                <div class="fee-kpi-value" id="kpiReceiptsCount">0</div>
+              </div>
+            </div>
+
+            <div class="form-row-3" style="margin-bottom:12px;">
+              <input id="filterFeeQuery" class="form-control" type="text" placeholder="Search Student ID, Name, or Receipt No..." />
+              <select id="filterFeeInst" class="form-control">
+                <option value="">All Institutes</option>
+                <option value="SAMARTH">Samarth Computer Typing Institute</option>
+                <option value="SUMIT">Sumit Computer Typing Institute</option>
+              </select>
+              <select id="filterFeeStatus" class="form-control">
+                <option value="">All Fee Status</option>
+                <option value="PENDING">Pending Fees</option>
+                <option value="PAID">Paid in Full (Receipt Issued)</option>
+                <option value="NOT_SET">Fees Not Set (₹0)</option>
+              </select>
+            </div>
+
+            <div class="result-table-wrap">
+              <table class="table table-left">
+                <thead>
+                  <tr>
+                    <th>Student</th>
+                    <th>Institute</th>
+                    <th>Total Fees</th>
+                    <th>Paid (Installments)</th>
+                    <th>Remaining</th>
+                    <th>Status / Receipt No.</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="feesTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Tab: Class Notifications -->
+          <div id="noticesTab" class="tab-pane" style="display:none;">
+            <div class="portlet" style="padding:16px;margin-bottom:16px;background:#fcfdff;">
+              <h4 id="noticeFormHeading" style="margin-top:0;">📢 Add Class Notification (Student Login par dikhega)</h4>
+              <form id="noticeForm">
+                <input type="hidden" id="editNoticeId" value="" />
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label for="noticeInstitute">Target Institute</label>
+                    <select id="noticeInstitute" class="form-control">
+                      <option value="ALL">All Institutes (Samarth &amp; Sumit)</option>
+                      <option value="SAMARTH">Samarth Computer Typing Institute</option>
+                      <option value="SUMIT">Sumit Computer Typing Institute</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="noticeTitle">Notice Title</label>
+                    <input id="noticeTitle" class="form-control" type="text" placeholder="e.g. Exam Form Last Date / Holiday Notice" required />
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label for="noticeMessage">Message</label>
+                  <textarea id="noticeMessage" class="form-control" rows="3" placeholder="Students ke liye message yahan likhein..." required></textarea>
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin:0;">
+                    <input id="noticeActive" type="checkbox" checked />
+                    <span>Show on Student Login (Active)</span>
+                  </label>
+                  <div style="display:flex;gap:8px;">
+                    <button type="submit" id="saveNoticeBtn" class="btn btn-success">Publish Notice</button>
+                    <button type="button" id="cancelNoticeEditBtn" class="btn btn-ghost" style="display:none;">Cancel</button>
+                  </div>
+                </div>
+              </form>
+            </div>
+
+            <div class="result-table-wrap">
+              <table class="table table-left">
+                <thead>
+                  <tr>
+                    <th>Institute</th>
+                    <th>Title</th>
+                    <th>Message</th>
+                    <th>Status</th>
+                    <th>Updated</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="noticesTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Tab: Institutes & Photos -->
+          <div id="institutesTab" class="tab-pane" style="display:none;">
+            <p style="color:var(--muted);font-size:14px;margin-top:0;">
+              Dono institutes ke naam, address aur alag-alag Photo/Logo yahan se set karein.
+            </p>
+            <div id="institutesEditorGrid" class="form-row-2"></div>
+          </div>
+
+          <!-- Tab: Passages List -->
+          <div id="passagesTab" class="tab-pane" style="display:none;">
+            <div class="form-row-3" style="margin-bottom:14px;">
+              <div class="form-group" style="margin:0;">
+                <input id="filterQuery" class="form-control" type="text" placeholder="Search title or text..." />
+              </div>
+              <div class="form-group" style="margin:0;">
+                <select id="filterLang" class="form-control">
+                  <option value="">All Languages</option>
+                  <option value="eng">English</option>
+                  <option value="mar">Marathi</option>
+                  <option value="hin">Hindi</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin:0;">
+                <select id="filterSpeed" class="form-control">
+                  <option value="">All Speeds</option>
+                  <option value="30">30 WPM</option>
+                  <option value="40">40 WPM</option>
+                  <option value="50">50 WPM</option>
+                  <option value="60">60 WPM</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="result-table-wrap">
+              <table class="table table-left">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Title</th>
+                    <th>Language</th>
+                    <th>Speed</th>
+                    <th>Words</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="passagesTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Tab: Add / Edit Passage -->
+          <div id="addTab" class="tab-pane" style="display:none;">
+            <h3 id="formModeHeading" style="margin-top:0;">Add New Passage</h3>
+            <form id="passageForm">
+              <input type="hidden" id="editPassageId" value="" />
+              <div class="form-row-3">
+                <div class="form-group">
+                  <label for="pTitle">Passage Title</label>
+                  <input id="pTitle" class="form-control" type="text" placeholder="e.g. Digital India" required />
+                </div>
+                <div class="form-group">
+                  <label for="pLang">Language</label>
+                  <select id="pLang" class="form-control">
+                    <option value="eng">English</option>
+                    <option value="mar">Marathi</option>
+                    <option value="hin">Hindi</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="pSpeed">Speed</label>
+                  <select id="pSpeed" class="form-control">
+                    <option value="30">30 WPM</option>
+                    <option value="40">40 WPM</option>
+                    <option value="50">50 WPM</option>
+                    <option value="60">60 WPM</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="pContent">
+                  Passage Text
+                  <span style="font-weight:400;color:var(--muted);margin-left:8px;" id="pWordCountPreview">(0 words)</span>
+                </label>
+                <textarea id="pContent" class="form-control" rows="11" placeholder="Paste or type the full passage here..." required></textarea>
+              </div>
+
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                  <input id="pActive" type="checkbox" checked />
+                  <span>Active (Visible to students)</span>
+                </label>
+                <div style="display:flex;gap:8px;">
+                  <button type="button" id="cancelEditBtn" class="btn btn-ghost" style="display:none;">Cancel Edit</button>
+                  <button type="submit" class="btn btn-success" id="savePassageBtn">Save Passage</button>
+                </div>
+              </div>
+            </form>
+          </div>
+
+          <!-- Tab: Backup, Restore & Cloud Sync -->
+          <div id="bulkTab" class="tab-pane" style="display:none;">
+            <div id="cloudSyncPanel" class="portlet" style="padding:16px;margin-bottom:16px;background:#f8fbff;">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;">
+                <div>
+                  <h4 style="margin:0 0 4px;">☁ Online Cloud Sync (Sabhi Online Students ko Dikhe)</h4>
+                  <p id="cloudSyncDesc" style="font-size:13px;color:var(--muted);margin:0;">
+                    Apna GitHub Token sirf 1 baar save karein — uske baad naye Passages, Students, Photos aur Portal ON/OFF har mobile/PC par online dikhenge.
+                  </p>
+                </div>
+                <a href="https://github.com/settings/tokens/new?description=GCC-TBC-Admin-Sync&amp;scopes=repo" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-ghost">
+                  🔑 Create GitHub Token
+                </a>
+              </div>
+
+              <div id="cloudTokenFormWrap" style="margin-top:12px;">
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label for="ghTokenInput">GitHub Personal Access Token (Sirf is Admin device mein save rahega)</label>
+                    <input id="ghTokenInput" type="password" class="form-control" placeholder="ghp_... ya github_pat_... (Leave blank to keep saved token)" />
+                  </div>
+                  <div class="form-group" style="display:flex;align-items:end;padding-bottom:6px;">
+                    <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                      <input id="ghAutoPublish" type="checkbox" checked />
+                      <span><strong>Auto-Publish Online</strong> (Save/Restore karte hi online update ho)</span>
+                    </label>
+                  </div>
+                </div>
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label for="ghPrimaryRepo">Primary GitHub Repo &amp; Branch</label>
+                    <div style="display:flex;gap:8px;">
+                      <input id="ghPrimaryRepo" type="text" class="form-control" value="blacknsk22-png/blacknsk22-png.github.io" />
+                      <input id="ghPrimaryBranch" type="text" class="form-control" style="max-width:120px;" value="main" />
+                    </div>
+                  </div>
+                  <div class="form-group">
+                    <label for="ghMirrorRepo">Mirror Repo &amp; Branch (Optional)</label>
+                    <div style="display:flex;gap:8px;">
+                      <input id="ghMirrorRepo" type="text" class="form-control" value="blacknsk22-png/gcc-tbc-typing-app" />
+                      <input id="ghMirrorBranch" type="text" class="form-control" style="max-width:120px;" value="gh-pages" />
+                    </div>
+                  </div>
+                </div>
+                <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+                  <button type="button" id="saveCloudCfgBtn" class="btn btn-primary">Save &amp; Test Token</button>
+                  <button type="button" id="publishOnlineNowBtn" class="btn btn-success">☁ Publish All Online Now</button>
+                  <span id="cloudLastSyncText" style="font-size:12px;color:var(--muted);"></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="form-row-2" style="margin-bottom:16px;">
+              <div class="portlet" style="padding:16px;">
+                <h4 style="margin-top:0;">⬇ Full Backup Download</h4>
+                <p style="font-size:13px;color:var(--muted);">
+                  Sare <strong>Passages + Students (ID/Password/Time/Subjects) + Institutes &amp; Photos</strong> ka safe JSON backup download karein.
+                </p>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" id="exportFullBackupBtn" class="btn btn-primary">⬇ Download Full Backup (.json)</button>
+                  <button type="button" id="exportJsonBtn" class="btn btn-ghost">⬇ Passages Only (.json)</button>
+                </div>
+              </div>
+
+              <div class="portlet" style="padding:16px;">
+                <h4 style="margin-top:0;">♻ Restore Backup (.json)</h4>
+                <p style="font-size:13px;color:var(--muted);">
+                  Waqt aane par apna saved Full Backup ya Passages Backup wapas restore karein.
+                </p>
+                <div class="form-group">
+                  <label for="restoreBackupFile">Choose Backup .json File</label>
+                  <input id="restoreBackupFile" type="file" accept=".json" class="form-control" />
+                </div>
+                <div class="form-group">
+                  <label for="restoreMode">Restore Mode</label>
+                  <select id="restoreMode" class="form-control">
+                    <option value="merge">Merge / Add New (Existing data surakshit rahega)</option>
+                    <option value="replace">Replace All (Purana hata kar exact backup restore karega)</option>
+                  </select>
+                </div>
+                <div id="restoreReplaceConfirmWrap" class="form-group" style="display:none;background:#fff4f4;padding:8px 10px;border-radius:6px;border:1px solid #f5c2c2;">
+                  <label style="display:flex;align-items:center;gap:8px;margin:0;color:#b42318;cursor:pointer;">
+                    <input id="restoreReplaceConfirm" type="checkbox" />
+                    <span>Haan, main samajhta hoon ki Replace mode purane passages/students ko backup se badal dega.</span>
+                  </label>
+                </div>
+                <button type="button" id="restoreBackupBtn" class="btn btn-success">♻ Restore Backup Now</button>
+              </div>
+            </div>
+
+            <div class="portlet" style="padding:16px;">
+              <h4 style="margin-top:0;">📄 Quick Import Passages from JSON or TXT</h4>
+              <p style="font-size:13px;color:var(--muted);">
+                Kisi bhi <code>.txt</code> file ko single passage ke roop mein ya <code>.json</code> array ko bulk mein add karein.
+              </p>
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="bulkFile">Choose .json or .txt file</label>
+                  <input id="bulkFile" type="file" accept=".json,.txt" class="form-control" />
+                </div>
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label for="txtDefaultLang">Default Language (.txt)</label>
+                    <select id="txtDefaultLang" class="form-control">
+                      <option value="eng">English</option>
+                      <option value="mar">Marathi</option>
+                      <option value="hin">Hindi</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="txtDefaultSpeed">Default Speed (.txt)</label>
+                    <select id="txtDefaultSpeed" class="form-control">
+                      <option value="30">30 WPM</option>
+                      <option value="40">40 WPM</option>
+                      <option value="50">50 WPM</option>
+                      <option value="60">60 WPM</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+              <button type="button" id="importFileBtn" class="btn btn-primary">Import Passage File</button>
+            </div>
+          </div>
+
+          <!-- Tab: Student Results -->
+          <div id="resultsTab" class="tab-pane" style="display:none;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
+              <h4 style="margin:0;">Recent Practice Submissions</h4>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <select id="filterResultsInst" class="form-control" style="width:auto;padding:6px 10px;font-size:13px;">
+                  <option value="">All Institutes</option>
+                  <option value="SAMARTH">Samarth Institute</option>
+                  <option value="SUMIT">Sumit Institute</option>
+                </select>
+                <button type="button" id="refreshResultsBtn" class="btn btn-sm btn-ghost">↻ Refresh</button>
+              </div>
+            </div>
+            <div class="result-table-wrap">
+              <table class="table table-left">
+                <thead>
+                  <tr>
+                    <th>Institute</th>
+                    <th>Student</th>
+                    <th>Passage</th>
+                    <th>Lang / Speed</th>
+                    <th>Marks</th>
+                    <th>WPM</th>
+                    <th>Result</th>
+                    <th>Date</th>
+                    <th>View</th>
+                  </tr>
+                </thead>
+                <tbody id="resultsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Tab: Change Admin Password -->
+          <div id="settingsTab" class="tab-pane" style="display:none;max-width:460px;">
+            <div class="portlet" style="padding:18px;">
+              <h4 style="margin-top:0;">Change Admin Password / User ID</h4>
+              <p style="font-size:13px;color:var(--muted);">
+                Current Admin User ID: <strong id="currentAdminUserLabel">admin</strong>
+              </p>
+              <form id="passwordForm">
+                <div class="form-group">
+                  <label for="curPwd">Current Password</label>
+                  <input id="curPwd" type="password" class="form-control" required />
+                </div>
+                <div class="form-group">
+                  <label for="newAdminUser">New Admin User ID (Optional)</label>
+                  <input id="newAdminUser" type="text" class="form-control" placeholder="Leave blank to keep current User ID" />
+                </div>
+                <div class="form-group">
+                  <label for="newPwd">New Password</label>
+                  <input id="newPwd" type="password" class="form-control" minlength="4" placeholder="Enter new password (min 4 chars)" required />
+                </div>
+                <button type="submit" class="btn btn-success">Update Password</button>
+              </form>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <footer class="site-footer">
+    <span><strong>Samarth Computer Typing Institute (Ashoknagar, Satpur, Nashik)</strong> &amp; <strong>Sumit Computer Typing Institute (Pawan Nagar, Nashik)</strong></span>
+    <span>Developer by <strong>SURAJ PRAJAPATI</strong></span>
+  </footer>
+
+  <!-- Student Fees & Installments Modal (Max 5 Installments) -->
+  <div id="installmentModal" class="modal-backdrop hidden">
+    <div class="modal-box" style="max-width:720px;max-height:90vh;overflow-y:auto;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;">
+        <h3 id="instModalTitle" style="margin:0;">Student Fees &amp; Installments</h3>
+        <button type="button" id="closeInstModalBtn" class="btn btn-sm btn-ghost">✕ Close</button>
+      </div>
+      <div id="instModalSummary" class="portlet" style="padding:12px;margin-bottom:14px;background:#f8fbff;"></div>
+
+      <form id="totalFeesQuickForm" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-bottom:14px;">
+        <div class="form-group" style="margin:0;flex:1;min-width:160px;">
+          <label for="modalTotalFeesInput">Update Total Course Fees (₹)</label>
+          <input id="modalTotalFeesInput" class="form-control" type="number" min="0" step="1" required />
+        </div>
+        <button type="submit" class="btn btn-primary">Update Total Fees</button>
+      </form>
+
+      <div class="result-table-wrap" style="margin-bottom:14px;">
+        <table class="table table-left" style="font-size:13px;">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Amount</th>
+              <th>Mode</th>
+              <th>Note</th>
+              <th>Date</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="instModalHistoryBody"></tbody>
+        </table>
+      </div>
+
+      <form id="addInstallmentForm" class="portlet" style="padding:14px;background:#fcfdff;">
+        <h4 style="margin-top:0;">+ Add Installment (Max 5 Installments)</h4>
+        <div class="form-row-3">
+          <div class="form-group">
+            <label for="newInstAmount">Amount (₹)</label>
+            <input id="newInstAmount" class="form-control" type="number" min="1" step="1" placeholder="Amount" required />
+          </div>
+          <div class="form-group">
+            <label for="newInstMode">Payment Mode</label>
+            <select id="newInstMode" class="form-control">
+              <option value="Cash">Cash</option>
+              <option value="UPI / Online">UPI / Online</option>
+              <option value="Bank Transfer">Bank Transfer</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="newInstNote">Note (Optional)</label>
+            <input id="newInstNote" class="form-control" type="text" placeholder="e.g. 2nd Installment" />
+          </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span id="newInstLimitHint" style="font-size:12px;color:var(--muted);"></span>
+          <button type="submit" id="submitNewInstBtn" class="btn btn-success">Record Installment</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Official Fees Receipt Modal -->
+  <div id="receiptModal" class="modal-backdrop hidden">
+    <div class="modal-box" style="max-width:760px;max-height:90vh;overflow-y:auto;">
+      <div class="no-print" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+        <h3 style="margin:0;">Official Class Fees Receipt</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" id="printReceiptBtn" class="btn btn-sm btn-primary">🖨 Print / Save PDF</button>
+          <button type="button" id="downloadReceiptBtn" class="btn btn-sm btn-success">⬇ Download Receipt</button>
+          <button type="button" id="closeReceiptModalBtn" class="btn btn-sm btn-ghost">✕ Close</button>
+        </div>
+      </div>
+      <div id="receiptModalBody"></div>
+    </div>
+  </div>
+
+  <script type="module" src="js/admin.js?v=16"></script>
+</body>
+</html>
