@@ -142,7 +142,8 @@ function startStudentDailyMonitor(student) {
     } catch (err) {
       stopDailyTimers();
       showLoginUI();
-      studentLoginError.textContent = err.message || 'Aaj ka online practice time poora ho gaya hai.';
+      studentLoginError.style.whiteSpace = 'pre-line';
+      studentLoginError.textContent = err.message || 'Your Daily Login Time Has Expired! You Have Used Your Allowed Time for Today. Please Login Again Tomorrow.';
       studentLoginError.style.display = 'block';
     }
   }, 30000);
@@ -329,6 +330,7 @@ document.getElementById('studentLoginForm').addEventListener('submit', async (e)
     });
     showAuthenticatedUI(res.student);
   } catch (err) {
+    studentLoginError.style.whiteSpace = 'pre-line';
     studentLoginError.textContent = err.message;
     studentLoginError.style.display = 'block';
   } finally {
@@ -436,7 +438,7 @@ function startPractice() {
   const params = new URLSearchParams();
   if (passageId) params.set('passageId', passageId);
   const qs = params.toString();
-  params.set("language", lang); params.set("timed", timed); params.set("speed", speed); window.location.href = `practice.html?${params.toString()}`;
+  window.location.href = `/${lang}/${timed}/${speed}/${qs ? `?${qs}` : ''}`;
 }
 
 document.querySelectorAll('.radio-card input[name="language"]').forEach((radio) => {
