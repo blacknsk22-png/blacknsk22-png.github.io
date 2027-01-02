@@ -1,0 +1,9 @@
+/eng/:timed/:speed/ /practice.html?language=eng&timed=:timed&speed=:speed 302
+/mar/:timed/:speed/ /practice.html?language=mar&timed=:timed&speed=:speed 302
+/hin/:timed/:speed/ /practice.html?language=hin&timed=:timed&speed=:speed 302
+/eng/:timed/:speed /practice.html?language=eng&timed=:timed&speed=:speed 302
+/mar/:timed/:speed /practice.html?language=mar&timed=:timed&speed=:speed 302
+/hin/:timed/:speed /practice.html?language=hin&timed=:timed&speed=:speed 302
+/result/ /result.html 302
+/practice/ /practice.html 302
+/admin/ /admin.html 302

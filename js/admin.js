@@ -1197,7 +1197,7 @@ async function loadPassages() {
             </span>
           </td>
           <td style="white-space:nowrap;">
-            <a class="btn btn-sm btn-ghost" href="/${p.language}/yes/${p.speed}/?passageId=${p.id}" target="_blank">Test</a>
+            <a class="btn btn-sm btn-ghost" href="practice.html?language=${encodeURIComponent(p.language)}&amp;timed=yes&amp;speed=${p.speed}&amp;passageId=${p.id}" target="_blank">Test</a>
             <button type="button" class="btn btn-sm btn-primary edit-btn" data-id="${p.id}">Edit</button>
             <button type="button" class="btn btn-sm btn-danger delete-btn" data-id="${p.id}">Delete</button>
           </td>
